@@ -89,31 +89,21 @@ Logger.prototype.log = function(logLevel, message) {
   }
 };
 
-// TODO: TempHelper to update a nested movie in performer.years[].movies[] in React Query cache
-// Update Performer React Query cache helper
+// Invalidate performer works queries when a movie is updated.
+// Uses a predicate to match only performer works query keys,
+// avoiding O(n*m) brute-force iteration over all cached queries.
+const performerWorksPattern = /performer\/[^/]+\/works$/;
+
 function updateMovieInPerformerWorksQueryCache(updatedMovie) {
-  // Find all queries for performer works
-  const queryCache = queryClient.getQueryCache().findAll();
-  queryCache.forEach(({ queryKey }) => {
-    // Look for keys like "/api/v3/performer/{performerId}/works"
-    if (
-      Array.isArray(queryKey) &&
-      typeof queryKey[0] === 'string' &&
-      (/performer\/[^/]+\/works$/).test(queryKey[0])
-    ) {
-      queryClient.setQueryData(queryKey, (oldData) => {
-        if (!Array.isArray(oldData)) {
-          return oldData;
-        }
-        const idx = oldData.findIndex((movie) => movie.id === updatedMovie.id);
-        if (idx === -1) {
-          return oldData;
-        }
-        const newData = [...oldData];
-        newData[idx] = { ...oldData[idx], ...updatedMovie };
-        return newData;
-      });
-    }
+  queryClient.invalidateQueries({
+    predicate: (query) => {
+      const key = query.queryKey;
+      return (
+        Array.isArray(key) &&
+        typeof key[0] === 'string' &&
+        performerWorksPattern.test(key[0])
+      );
+    },
   });
 }
 

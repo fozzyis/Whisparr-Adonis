@@ -60,9 +60,10 @@ namespace NzbDrone.Core.Messaging.Commands
         {
             _logger.Trace("Publishing {0} commands", commands.Count);
 
+            var commandModels = new List<CommandModel>();
+
             lock (_commandQueue)
             {
-                var commandModels = new List<CommandModel>();
                 var existingCommands = _commandQueue.QueuedOrStarted();
 
                 foreach (var command in commands)
@@ -86,16 +87,19 @@ namespace NzbDrone.Core.Messaging.Commands
 
                     commandModels.Add(commandModel);
                 }
+            }
 
-                _repo.InsertMany(commandModels);
+            _repo.InsertMany(commandModels);
 
+            lock (_commandQueue)
+            {
                 foreach (var commandModel in commandModels)
                 {
                     _commandQueue.Add(commandModel);
                 }
-
-                return commandModels;
             }
+
+            return commandModels;
         }
 
         public CommandModel Push<TCommand>(TCommand command, CommandPriority priority = CommandPriority.Normal, CommandTrigger trigger = CommandTrigger.Unspecified)
@@ -107,6 +111,8 @@ namespace NzbDrone.Core.Messaging.Commands
             _logger.Trace("Checking if command is queued or started: {0}", command.Name);
 
             command.Trigger = trigger;
+
+            CommandModel commandModel;
 
             lock (_commandQueue)
             {
@@ -120,7 +126,7 @@ namespace NzbDrone.Core.Messaging.Commands
                     return existing;
                 }
 
-                var commandModel = new CommandModel
+                commandModel = new CommandModel
                 {
                     Name = command.Name,
                     Body = command,
@@ -129,14 +135,18 @@ namespace NzbDrone.Core.Messaging.Commands
                     Priority = priority,
                     Status = CommandStatus.Queued
                 };
-
-                _logger.Trace("Inserting new command: {0}", commandModel.Name);
-
-                _repo.Insert(commandModel);
-                _commandQueue.Add(commandModel);
-
-                return commandModel;
             }
+
+            _logger.Trace("Inserting new command: {0}", commandModel.Name);
+
+            _repo.Insert(commandModel);
+
+            lock (_commandQueue)
+            {
+                _commandQueue.Add(commandModel);
+            }
+
+            return commandModel;
         }
 
         public CommandModel Push(string commandName, DateTime? lastExecutionTime, DateTime? lastStartTime, CommandPriority priority = CommandPriority.Normal, CommandTrigger trigger = CommandTrigger.Unspecified)

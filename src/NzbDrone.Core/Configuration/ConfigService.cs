@@ -640,7 +640,10 @@ namespace NzbDrone.Core.Configuration
             _logger.Trace("Writing Setting to database. Key:'{0}' Value:'{1}'", key, value);
             _repository.Upsert(key, value);
 
-            ClearCache();
+            lock (_cache)
+            {
+                _cache[key] = value;
+            }
         }
 
         private void EnsureCache()

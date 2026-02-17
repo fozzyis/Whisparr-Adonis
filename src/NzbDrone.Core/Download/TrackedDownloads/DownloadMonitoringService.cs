@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.TPL;
@@ -65,14 +67,19 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             {
                 var downloadClients = _downloadClientFactory.DownloadHandlingEnabled();
 
-                var trackedDownloads = new List<TrackedDownload>();
+                var trackedDownloadsBag = new ConcurrentBag<TrackedDownload>();
 
-                foreach (var downloadClient in downloadClients)
+                Parallel.ForEach(downloadClients, downloadClient =>
                 {
                     var clientTrackedDownloads = ProcessClientDownloads(downloadClient);
 
-                    trackedDownloads.AddRange(clientTrackedDownloads.Where(DownloadIsTrackable));
-                }
+                    foreach (var item in clientTrackedDownloads.Where(DownloadIsTrackable))
+                    {
+                        trackedDownloadsBag.Add(item);
+                    }
+                });
+
+                var trackedDownloads = trackedDownloadsBag.ToList();
 
                 _trackedDownloadService.UpdateTrackable(trackedDownloads);
                 _eventAggregator.PublishEvent(new TrackedDownloadRefreshedEvent(trackedDownloads));

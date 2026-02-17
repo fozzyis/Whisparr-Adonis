@@ -332,4 +332,4 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
   );
 }
 
-export default MovieIndexPoster;
+export default React.memo(MovieIndexPoster);

@@ -762,6 +762,23 @@ namespace NzbDrone.Core.Movies
             // Try fuzzy release token matching if we've made it this far
             // Use Levenshtein Distance to find the closest match above 80%
             var fuzzyMatchMoviesWithScores = new List<(Movie movie, int score)>();
+
+            // Batch-load credits for all fuzzy match candidate movies
+            var fuzzyMetadataIds = movies
+                .Where(m => m.MovieMetadata.Value.StudioTitle.IsNotNullOrWhiteSpace() &&
+                            m.MovieMetadata.Value.ReleaseDate.IsNotNullOrWhiteSpace())
+                .Select(m => m.MovieMetadata.Value.Id)
+                .Distinct()
+                .ToList();
+
+            var fuzzyCreditsLookup = new Dictionary<int, List<Credit>>();
+            if (fuzzyMetadataIds.Any())
+            {
+                var allFuzzyCredits = _creditService.GetAllCreditsForMovieMetadatas(fuzzyMetadataIds);
+                fuzzyCreditsLookup = allFuzzyCredits.GroupBy(c => c.MovieMetadataId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+            }
+
             foreach (var movie in movies)
             {
                 var fuzzyStudioTitle = movie.MovieMetadata.Value.StudioTitle;
@@ -774,7 +791,8 @@ namespace NzbDrone.Core.Movies
                     continue;
                 }
 
-                var fuzzyMatch = FuzzyMatchReleaseTokens(releaseTokens, movie);
+                fuzzyCreditsLookup.TryGetValue(movie.MovieMetadata.Value.Id, out var movieCredits);
+                var fuzzyMatch = FuzzyMatchReleaseTokens(releaseTokens, movie, movieCredits ?? new List<Credit>());
 
                 // TODO: Add configuration setting
                 if (fuzzyMatch.score >= 80)
@@ -793,14 +811,6 @@ namespace NzbDrone.Core.Movies
 
             if (hasReleaseDate)
             {
-                _logger.Debug("{0}: DB query for for movies for Studio ForeignID: [{1}] and Date: [{2}].", methodName, studioForeignId, releaseDate);
-                movies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate);
-
-                if (movies == null || !movies.Any())
-                {
-                    movies = new List<Movie>();
-                }
-
                 // movies with release date if missing day
                 if (releaseDate.EndsWith("-01"))
                 {
@@ -894,6 +904,29 @@ namespace NzbDrone.Core.Movies
 
             _logger.Debug("Checking {0} against {1} movies", parsedMovieTitle, movies.Count);
 
+            // Batch-load credits for all candidate movies to avoid per-movie DB round-trips
+            var movieMetadataIds = movies
+                .Where(m => !m.MovieMetadata.Value.Credits.Any())
+                .Select(m => m.MovieMetadata.Value.Id)
+                .Distinct()
+                .ToList();
+
+            if (movieMetadataIds.Any())
+            {
+                var allCredits = _creditService.GetAllCreditsForMovieMetadatas(movieMetadataIds);
+                var creditsByMetadataId = allCredits.GroupBy(c => c.MovieMetadataId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                foreach (var movie in movies)
+                {
+                    if (!movie.MovieMetadata.Value.Credits.Any() &&
+                        creditsByMetadataId.TryGetValue(movie.MovieMetadata.Value.Id, out var credits))
+                    {
+                        movie.MovieMetadata.Value.Credits = credits;
+                    }
+                }
+            }
+
             foreach (var movie in movies)
             {
                 var cleanTitle = movie.Title.IsNotNullOrWhiteSpace() ? Parser.Parser.NormalizeEpisodeTitle(movie.Title) : string.Empty;
@@ -952,12 +985,6 @@ namespace NzbDrone.Core.Movies
                             continue;
                         }
                     }
-                }
-
-                if (!movie.MovieMetadata.Value.Credits.Any())
-                {
-                    // Load the Credits if not already loaded
-                    movie.MovieMetadata.Value.Credits = _creditService.GetAllCreditsForMovieMetadata(movie.MovieMetadata.Value.Id);
                 }
 
                 var cleanPerformers = movie.MovieMetadata.Value.Credits
@@ -1215,12 +1242,12 @@ namespace NzbDrone.Core.Movies
         /// <summary>Returns the Levenshtein Distance score (0-100) between releaseTokens striung and Movie, using FuzzySharp's WeightedRatio.</summary>
         /// <param name="releaseTokens">The title string to compare.  Will be normalized.</param>
         /// <param name="movie">Movie object to compare against</param>
+        /// <param name="credits">Pre-loaded credits for the movie to avoid per-movie DB queries.</param>
         /// <returns>(Movie movie, int score) local variable</returns>
-        public (Movie movie, int score) FuzzyMatchReleaseTokens(string releaseTokens, Movie movie)
+        public (Movie movie, int score) FuzzyMatchReleaseTokens(string releaseTokens, Movie movie, List<Credit> credits)
         {
             var methodName = "FuzzyMatchReleaseTokens";
             var normalizedTitle = releaseTokens.CleanMovieTitle().StripSpaces();
-            var credits = _creditService.GetAllCreditsForMovieMetadata(movie.MovieMetadata.Value.Id);
             if (string.IsNullOrWhiteSpace(normalizedTitle) || string.IsNullOrWhiteSpace(movie.CleanTitle))
             {
                 return (null, 0);
