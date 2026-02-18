@@ -113,24 +113,76 @@ namespace NzbDrone.Core.Indexers.Newznab
                 var queryTitles = raw ? searchCriteria.SceneTitles : searchCriteria.CleanSceneTitles;
 
                 var releaseDateStrings = new Dictionary<string, string>();
+
                 if (searchCriteria.ReleaseDate != null)
                 {
+                    // yy.MM.dd (e.g. 24.06.25)
                     var releaseDateValue = searchCriteria.ReleaseDate?.ToString("yy.MM.dd") ?? string.Empty;
                     var releaseDateKey = raw ? releaseDateValue : releaseDateValue.Replace(".", "");
+                    releaseDateStrings[releaseDateKey] = releaseDateValue;
 
-                    releaseDateStrings.Add(releaseDateKey, releaseDateValue);
-
+                    // dd.MM.yyyy (e.g. 25.06.2024)
                     releaseDateValue = searchCriteria.ReleaseDate?.ToString("dd.MM.yyyy") ?? string.Empty;
                     releaseDateKey = raw ? releaseDateValue : releaseDateValue.Replace(".", "");
-                    releaseDateStrings.Add(releaseDateKey, releaseDateValue);
+                    releaseDateStrings[releaseDateKey] = releaseDateValue;
+
+                    // yyyy-MM-dd (e.g. 2024-06-25)
+                    releaseDateValue = searchCriteria.ReleaseDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+                    releaseDateKey = raw ? releaseDateValue : releaseDateValue.Replace("-", "");
+                    releaseDateStrings[releaseDateKey] = releaseDateValue;
+
+                    // yyyy.MM.dd (e.g. 2024.06.25)
+                    releaseDateValue = searchCriteria.ReleaseDate?.ToString("yyyy.MM.dd") ?? string.Empty;
+                    releaseDateKey = raw ? releaseDateValue : releaseDateValue.Replace(".", "");
+                    releaseDateStrings[releaseDateKey] = releaseDateValue;
                 }
 
                 foreach (var queryTitle in queryTitles)
                 {
+                    var searchTitle = NewsnabifyTitle(queryTitle, releaseDateStrings);
+
                     pageableRequests.Add(GetPagedRequests(MaxPages,
                         Settings.Categories,
                         "search",
-                        $"&q={NewsnabifyTitle(queryTitle, releaseDateStrings)}"));
+                        $"&q={searchTitle}"));
+
+                    // SQ-3: Studio names with spaces cause zero search results
+                    // Add a slugified variant (spaces -> dots)
+                    if (searchTitle.Contains(' '))
+                    {
+                        var slugifiedTitle = searchTitle.Replace(" ", ".");
+                        if (slugifiedTitle != searchTitle)
+                        {
+                            pageableRequests.Add(GetPagedRequests(MaxPages,
+                                Settings.Categories,
+                                "search",
+                                $"&q={slugifiedTitle}"));
+                        }
+                    }
+
+                    // SQ-3: Studio names with spaces cause zero search results
+                    // Add a slugified variant (spaces -> hyphens)
+                    if (searchTitle.Contains(' '))
+                    {
+                        var slugifiedTitle = searchTitle.Replace(" ", "-");
+                        if (slugifiedTitle != searchTitle)
+                        {
+                            pageableRequests.Add(GetPagedRequests(MaxPages,
+                                Settings.Categories,
+                                "search",
+                                $"&q={slugifiedTitle}"));
+                        }
+                    }
+                }
+
+                // SQ-4: Add scene name (Movie.Title) as fallback search term
+                if (searchCriteria.Movie != null && searchCriteria.Movie.Title.IsNotNullOrWhiteSpace())
+                {
+                    var sceneTitle = NewsnabifyTitle(searchCriteria.Movie.Title, releaseDateStrings);
+                    pageableRequests.Add(GetPagedRequests(MaxPages,
+                        Settings.Categories,
+                        "search",
+                        $"&q={sceneTitle}"));
                 }
             }
 

@@ -372,4 +372,4 @@ function MovieIndexRow(props: MovieIndexRowProps) {
   );
 }
 
-export default MovieIndexRow;
+export default React.memo(MovieIndexRow);

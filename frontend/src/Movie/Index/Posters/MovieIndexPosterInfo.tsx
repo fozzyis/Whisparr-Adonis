@@ -171,4 +171,4 @@ function MovieIndexPosterInfo(props: MovieIndexPosterInfoProps) {
   return null;
 }
 
-export default MovieIndexPosterInfo;
+export default React.memo(MovieIndexPosterInfo);

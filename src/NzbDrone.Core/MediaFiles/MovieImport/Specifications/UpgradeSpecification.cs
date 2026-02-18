@@ -27,6 +27,15 @@ namespace NzbDrone.Core.MediaFiles.MovieImport.Specifications
         {
             var downloadPropersAndRepacks = _configService.DownloadPropersAndRepacks;
             var qualityProfile = localMovie.Movie.QualityProfile;
+
+            // DE-2: Guard against null quality profile to prevent NullReferenceException during import evaluation.
+            // This can happen when a movie's profile is deleted or not yet assigned.
+            if (qualityProfile == null)
+            {
+                _logger.Warn("Quality profile is null for movie '{0}' (Id: {1}). Accepting import without quality comparison.", localMovie.Movie.Title, localMovie.Movie.Id);
+                return ImportSpecDecision.Accept();
+            }
+
             var qualityComparer = new QualityModelComparer(qualityProfile);
 
             if (localMovie.Movie.MovieFileId > 0)

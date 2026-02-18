@@ -227,16 +227,136 @@ namespace NzbDrone.Core.Datastore
                 throw new InvalidOperationException("Can't insert model with existing ID != 0");
             }
 
+            if (!models.Any())
+            {
+                return;
+            }
+
             using (var conn = _database.OpenConnection())
             {
                 using (var tran = conn.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
-                    foreach (var model in models)
+                    if (_database.DatabaseType == DatabaseType.PostgreSQL)
                     {
-                        Insert(conn, tran, model);
+                        InsertManyPostgres(conn, tran, models);
+                    }
+                    else
+                    {
+                        InsertManySqlite(conn, tran, models);
                     }
 
                     tran.Commit();
+                }
+            }
+        }
+
+        private void InsertManyPostgres(IDbConnection conn, IDbTransaction tran, IList<TModel> models)
+        {
+            // Build a single multi-row INSERT with RETURNING "Id"
+            // INSERT INTO "Table" ("Col1", "Col2") VALUES (@Col1_0, @Col2_0), (@Col1_1, @Col2_1), ... RETURNING "Id"
+            var sbColumnList = new StringBuilder();
+            for (var i = 0; i < _properties.Count; i++)
+            {
+                sbColumnList.AppendFormat("\"{0}\"", _properties[i].Name);
+                if (i < _properties.Count - 1)
+                {
+                    sbColumnList.Append(", ");
+                }
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendFormat("INSERT INTO \"{0}\" ({1}) VALUES ", _table, sbColumnList);
+
+            var parameters = new DynamicParameters();
+            for (var m = 0; m < models.Count; m++)
+            {
+                if (m > 0)
+                {
+                    sb.Append(", ");
+                }
+
+                sb.Append('(');
+                for (var i = 0; i < _properties.Count; i++)
+                {
+                    var paramName = $"{_properties[i].Name}_{m}";
+                    sb.AppendFormat("@{0}", paramName);
+                    if (i < _properties.Count - 1)
+                    {
+                        sb.Append(", ");
+                    }
+
+                    parameters.Add(paramName, _properties[i].GetValue(models[m]));
+                }
+
+                sb.Append(')');
+            }
+
+            sb.Append(" RETURNING \"Id\"");
+
+            var sql = sb.ToString();
+            SqlBuilderExtensions.LogQuery(sql, null);
+
+            var ids = RetryStrategy.Execute(
+                static (state, _) => state.conn.Query<int>(state.sql, state.parameters, state.tran).ToList(),
+                (conn, sql, parameters, tran));
+
+            for (var i = 0; i < models.Count; i++)
+            {
+                _keyProperty.SetValue(models[i], ids[i]);
+            }
+        }
+
+        private void InsertManySqlite(IDbConnection conn, IDbTransaction tran, IList<TModel> models)
+        {
+            // Batch multiple INSERT statements into a single round-trip
+            // Each INSERT has its own SELECT last_insert_rowid() to return the ID
+            const int batchSize = 50;
+
+            for (var batch = 0; batch < models.Count; batch += batchSize)
+            {
+                var batchEnd = Math.Min(batch + batchSize, models.Count);
+                var sb = new StringBuilder();
+                var parameters = new DynamicParameters();
+
+                for (var m = batch; m < batchEnd; m++)
+                {
+                    sb.AppendFormat("INSERT INTO {0} (", _table);
+                    for (var i = 0; i < _properties.Count; i++)
+                    {
+                        sb.AppendFormat("\"{0}\"", _properties[i].Name);
+                        if (i < _properties.Count - 1)
+                        {
+                            sb.Append(", ");
+                        }
+                    }
+
+                    sb.Append(") VALUES (");
+                    for (var i = 0; i < _properties.Count; i++)
+                    {
+                        var paramName = $"{_properties[i].Name}_{m}";
+                        sb.AppendFormat("@{0}", paramName);
+                        if (i < _properties.Count - 1)
+                        {
+                            sb.Append(", ");
+                        }
+
+                        parameters.Add(paramName, _properties[i].GetValue(models[m]));
+                    }
+
+                    sb.Append("); SELECT last_insert_rowid() id;\n");
+                }
+
+                var sql = sb.ToString();
+                SqlBuilderExtensions.LogQuery(sql, null);
+
+                var multi = RetryStrategy.Execute(
+                    static (state, _) => state.conn.QueryMultiple(state.sql, state.parameters, state.tran),
+                    (conn, sql, parameters, tran));
+
+                for (var m = batch; m < batchEnd; m++)
+                {
+                    var id = (int)multi.Read().First().id;
+                    _keyProperty.SetValue(models[m], id);
                 }
             }
         }

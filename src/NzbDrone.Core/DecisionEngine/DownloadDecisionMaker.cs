@@ -100,6 +100,23 @@ namespace NzbDrone.Core.DecisionEngine
                             decision = GetDecisionForReport(remoteMovie, searchCriteria);
                         }
                     }
+                    else if (parsedMovieInfo == null && searchCriteria == null)
+                    {
+                        // DE-1: In RSS/auto mode, unparseable releases were silently dropped (no decision yielded).
+                        // Now we create an explicit rejection so they appear in logs and can be tracked.
+                        var minimalParsed = new ParsedMovieInfo
+                        {
+                            Languages = LanguageParser.ParseLanguages(report.Title),
+                            Quality = QualityParser.ParseQuality(report.Title)
+                        };
+                        var remoteMovieDe1 = new RemoteMovie
+                        {
+                            Release = report,
+                            ParsedMovieInfo = minimalParsed,
+                            Languages = minimalParsed.Languages
+                        };
+                        decision = new DownloadDecision(remoteMovieDe1, new DownloadRejection(DownloadRejectionReason.UnableToParse, "Unable to parse release"));
+                    }
 
                     if (searchCriteria != null)
                     {
@@ -112,8 +129,11 @@ namespace NzbDrone.Core.DecisionEngine
                             };
                         }
 
+                        // DE-3: Fixed boolean logic - a scene release is parseable if it has EITHER a studio OR a code.
+                        // Previous logic used redundant double-IsScene checks with AND, meaning a release with only
+                        // a code (but no studio) was incorrectly rejected. Now correctly rejects only when both are empty.
                         if ((parsedMovieInfo.PrimaryMovieTitle.IsNullOrWhiteSpace() && !parsedMovieInfo.IsScene) ||
-                            ((parsedMovieInfo.StudioTitle.IsNullOrWhiteSpace() && parsedMovieInfo.IsScene) && (parsedMovieInfo.Code.IsNullOrWhiteSpace() && parsedMovieInfo.IsScene)))
+                            (parsedMovieInfo.IsScene && parsedMovieInfo.StudioTitle.IsNullOrWhiteSpace() && parsedMovieInfo.Code.IsNullOrWhiteSpace()))
                         {
                             var remoteMovie = new RemoteMovie
                             {

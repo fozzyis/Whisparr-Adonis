@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Download;
@@ -118,13 +119,13 @@ namespace NzbDrone.Core.Notifications
                 DownloadId = message.DownloadId
             };
 
-            foreach (var notification in _notificationFactory.OnGrabEnabled())
+            Parallel.ForEach(_notificationFactory.OnGrabEnabled(), notification =>
             {
                 try
                 {
                     if (!ShouldHandleMovie(notification.Definition, message.Movie.Movie))
                     {
-                        continue;
+                        return;
                     }
 
                     notification.OnGrab(grabMessage);
@@ -135,7 +136,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Error(ex, "Unable to send OnGrab notification to {0}", notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(MovieFileImportedEvent message)
@@ -153,7 +154,7 @@ namespace NzbDrone.Core.Notifications
                 Release = message.MovieInfo?.Release
             };
 
-            foreach (var notification in _notificationFactory.OnDownloadEnabled())
+            Parallel.ForEach(_notificationFactory.OnDownloadEnabled(), notification =>
             {
                 try
                 {
@@ -171,12 +172,12 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnDownload notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(MovieAddedEvent message)
         {
-            foreach (var notification in _notificationFactory.OnMovieAddedEnabled())
+            Parallel.ForEach(_notificationFactory.OnMovieAddedEnabled(), notification =>
             {
                 try
                 {
@@ -191,12 +192,12 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnMovieAdded notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(MoviesImportedEvent message)
         {
-            foreach (var notification in _notificationFactory.OnMovieAddedEnabled())
+            Parallel.ForEach(_notificationFactory.OnMovieAddedEnabled(), notification =>
             {
                 try
                 {
@@ -214,12 +215,12 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnMovieAdded notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(MovieRenamedEvent message)
         {
-            foreach (var notification in _notificationFactory.OnRenameEnabled())
+            Parallel.ForEach(_notificationFactory.OnRenameEnabled(), notification =>
             {
                 try
                 {
@@ -234,7 +235,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnRename notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(UpdateInstalledEvent message)
@@ -244,7 +245,7 @@ namespace NzbDrone.Core.Notifications
             updateMessage.PreviousVersion = message.PreviousVerison;
             updateMessage.NewVersion = message.NewVersion;
 
-            foreach (var notification in _notificationFactory.OnApplicationUpdateEnabled())
+            Parallel.ForEach(_notificationFactory.OnApplicationUpdateEnabled(), notification =>
             {
                 try
                 {
@@ -256,7 +257,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnApplicationUpdate notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(ManualInteractionRequiredEvent message)
@@ -291,13 +292,13 @@ namespace NzbDrone.Core.Notifications
                 Release = message.Release
             };
 
-            foreach (var notification in _notificationFactory.OnManualInteractionEnabled())
+            Parallel.ForEach(_notificationFactory.OnManualInteractionEnabled(), notification =>
             {
                 try
                 {
                     if (!ShouldHandleMovie(notification.Definition, message.RemoteMovie.Movie))
                     {
-                        continue;
+                        return;
                     }
 
                     notification.OnManualInteractionRequired(manualInteractionMessage);
@@ -307,7 +308,7 @@ namespace NzbDrone.Core.Notifications
                 {
                     _logger.Error(ex, "Unable to send OnManualInteractionRequired message Remote Movie: {0}, Release Title: {1}, Download Item Title: {2} ", message.RemoteMovie.ToString(), message.Release?.Title, message.TrackedDownload?.DownloadItem?.Title);
                 }
-            }
+            });
         }
 
         public void Handle(MovieFileDeletedEvent message)
@@ -328,7 +329,7 @@ namespace NzbDrone.Core.Notifications
             deleteMessage.MovieFile = message.MovieFile;
             deleteMessage.Reason = message.Reason;
 
-            foreach (var notification in _notificationFactory.OnMovieFileDeleteEnabled())
+            Parallel.ForEach(_notificationFactory.OnMovieFileDeleteEnabled(), notification =>
             {
                 try
                 {
@@ -351,7 +352,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnMovieFileDelete notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(MoviesDeletedEvent message)
@@ -360,7 +361,7 @@ namespace NzbDrone.Core.Notifications
             {
                 var deleteMessage = new MovieDeleteMessage(movie, message.DeleteFiles);
 
-                foreach (var notification in _notificationFactory.OnMovieDeleteEnabled())
+                Parallel.ForEach(_notificationFactory.OnMovieDeleteEnabled(), notification =>
                 {
                     try
                     {
@@ -375,7 +376,7 @@ namespace NzbDrone.Core.Notifications
                         _notificationStatusService.RecordFailure(notification.Definition.Id);
                         _logger.Warn(ex, "Unable to send OnMovieDelete notification to: " + notification.Definition.Name);
                     }
-                }
+                });
             }
         }
 
@@ -388,7 +389,7 @@ namespace NzbDrone.Core.Notifications
                 return;
             }
 
-            foreach (var notification in _notificationFactory.OnHealthIssueEnabled())
+            Parallel.ForEach(_notificationFactory.OnHealthIssueEnabled(), notification =>
             {
                 try
                 {
@@ -403,7 +404,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnHealthIssue notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void Handle(HealthCheckRestoredEvent message)
@@ -413,7 +414,7 @@ namespace NzbDrone.Core.Notifications
                 return;
             }
 
-            foreach (var notification in _notificationFactory.OnHealthRestoredEnabled())
+            Parallel.ForEach(_notificationFactory.OnHealthRestoredEnabled(), notification =>
             {
                 try
                 {
@@ -428,7 +429,7 @@ namespace NzbDrone.Core.Notifications
                     _notificationStatusService.RecordFailure(notification.Definition.Id);
                     _logger.Warn(ex, "Unable to send OnHealthRestored notification to: " + notification.Definition.Name);
                 }
-            }
+            });
         }
 
         public void HandleAsync(CleanCompletedEvent message)
@@ -463,7 +464,7 @@ namespace NzbDrone.Core.Notifications
 
         private void ProcessQueue()
         {
-            foreach (var notification in _notificationFactory.GetAvailableProviders())
+            Parallel.ForEach(_notificationFactory.GetAvailableProviders(), notification =>
             {
                 try
                 {
@@ -473,7 +474,7 @@ namespace NzbDrone.Core.Notifications
                 {
                     _logger.Warn(ex, "Unable to process notification queue for " + notification.Definition.Name);
                 }
-            }
+            });
         }
     }
 }

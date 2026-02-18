@@ -35,6 +35,7 @@ const useApiQuery = <T>(options: QueryOptions<T>) => {
   return {
     queryKey,
     ...useQuery({
+      staleTime: 5 * 60 * 1000,
       ...options.queryOptions,
       queryKey,
       queryFn: async ({ signal }) =>
