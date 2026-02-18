@@ -19,12 +19,18 @@ namespace NzbDrone.Core.Parser
 
         private static readonly Regex EditionRegex = new Regex(@"\(?\b(?<edition>(((Recut.|Extended.|Ultimate.)?(Director.?s|Collector.?s|Theatrical|Ultimate|Extended|Despecialized|(Special|Rouge|Final|Assembly|Imperial|Diamond|Signature|Hunter|Rekall)(?=(.(Cut|Edition|Version)))|\d{2,3}(th)?.Anniversary)(?:.(Cut|Edition|Version))?(.(Extended|Uncensored|Remastered|Unrated|Uncut|Open.?Matte|IMAX|Fan.?Edit))?|((Uncensored|Remastered|Unrated|Uncut|Open?.Matte|IMAX|Fan.?Edit|Restored|((2|3|4)in1))))))\b\)?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        private static readonly Regex JavCodeRegex = new Regex(@"(?<code>[A-Z]{2,5}[- ][0-9]{3,5})", RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+
         private static readonly Regex ReportEditionRegex = new Regex(@"^.+?" + EditionRegex, RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex HardcodedSubsRegex = new Regex(@"\b((?<hcsub>(\w+(?<!SOFT|MULTI|HORRIBLE)SUBS?))|(?<hc>(HC|SUBBED)))\b",
                                                         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace);
 
-        private static readonly RegexReplace[] PreSubstitutionRegex = Array.Empty<RegexReplace>();
+        private static readonly RegexReplace[] PreSubstitutionRegex = new[]
+        {
+            // RP-1: Scenes with commas in names fail regex matching
+            new RegexReplace(@",", ".", RegexOptions.Compiled),
+        };
 
         private static readonly Regex[] ReportTitleRegex = new[]
         {
@@ -141,6 +147,9 @@ namespace NzbDrone.Core.Parser
 
             // JAV-FC2
             new Regex(@"(?<code>FC2.*(?:PPV).*[0-9]{4,7})", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+
+            // RP-4: JAV with [Studio] prefix
+            new Regex(@"^\[(?<studiotitle>.+?)\][-_. ]+(?<code>[A-Z]{2,5}[- ][0-9]{3,5})", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 
             // Pattern for IDs in brackets like [SKMJ-649], (ABC-123), {XYZ-456}, [SKMJ_649], [SKMJ.649]
             new Regex(@"[\[\(\{](?<code>[A-Z]{2,5}[- ][0-9]{3,5})[\]\)\}]", RegexOptions.IgnoreCase | RegexOptions.Compiled),
@@ -348,7 +357,8 @@ namespace NzbDrone.Core.Parser
 
                                 if (simpleTitleReplaceString.IsNotNullOrWhiteSpace())
                                 {
-                                    if (match[0].Groups["title"].Success && match[0].Groups["title"].Index < simpleReleaseTitle.Length)
+                                    if (match[0].Groups["title"].Success &&
+                                        match[0].Groups["title"].Index + match[0].Groups["title"].Length <= simpleReleaseTitle.Length)
                                     {
                                         simpleReleaseTitle = simpleReleaseTitle.Remove(match[0].Groups["title"].Index, match[0].Groups["title"].Length)
                                                                                .Insert(match[0].Groups["title"].Index, simpleTitleReplaceString.Contains('.') ? "A.Movie" : "A Movie");
@@ -953,6 +963,15 @@ namespace NzbDrone.Core.Parser
                 if (matchCollection[0].Groups["code"].Success)
                 {
                     result.Code = matchCollection[0].Groups["code"].Value;
+                }
+                else if (result.ReleaseTokens.IsNotNullOrWhiteSpace())
+                {
+                    // RP-4: Extract JAV Code from ReleaseTokens if not captured by main regex
+                    var javMatch = JavCodeRegex.Match(result.ReleaseTokens);
+                    if (javMatch.Success)
+                    {
+                        result.Code = javMatch.Groups["code"].Value;
+                    }
                 }
 
                 var firstPerformer = matchCollection[0].Groups["performer"].Value.Replace('.', ' ');

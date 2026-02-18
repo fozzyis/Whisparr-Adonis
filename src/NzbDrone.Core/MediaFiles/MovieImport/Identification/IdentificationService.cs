@@ -76,13 +76,19 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
             var namingConfig = _namingConfigService.GetConfig();
             var rootFolder = _rootFolderService.GetBestRootFolderPath(file);
 
+            if (rootFolder.IsNullOrWhiteSpace())
+            {
+                _logger.Warn($"No root folder found for {file}, unable to identify scene.");
+                return new Movie();
+            }
+
             var pattern = namingConfig.SceneFolderFormat;
             var sceneFolderName = pattern.Split(new char[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries)[0];
 
             var scenesFolder = Path.Combine(rootFolder, sceneFolderName);
             var fileName = Path.GetFileName(file);
 
-            var studioTitleSlug = _fileNameBuilder.CleanTitle(parsedMovieInfo.StudioTitle);
+            var studioTitleSlug = _fileNameBuilder.CleanTitle(parsedMovieInfo.StudioTitle ?? string.Empty);
             var releaseDate = parsedMovieInfo.ReleaseDate;
             var firstPerformer = parsedMovieInfo.FirstPerformer;
             string term;
@@ -93,7 +99,10 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
             // Try to see if the scene has been organized into a folder already
             var folderRegex = new Regex(@"(?<airyear>\d{2}|\d{4})[-_. ]+(?<airmonth>[0-1][0-9])[-_. ]+(?<airday>[0-3][0-9])",
                 RegexOptions.IgnoreCase | RegexOptions.Compiled);
-            var folder = Directory.GetParent(file).Name;
+
+            var parentDir = Directory.GetParent(file);
+            var folder = parentDir?.Name ?? string.Empty;
+
             var match = folderRegex.Match(folder);
 
             if (parsedMovieInfo.StashId.IsNotNullOrWhiteSpace())

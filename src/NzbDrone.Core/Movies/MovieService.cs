@@ -699,6 +699,30 @@ namespace NzbDrone.Core.Movies
                     {
                         result = movies.First();
                     }
+                    else if (movies.Count > 1)
+                    {
+                        // SM-9: Multiple studio matches - disambiguate using fuzzy score instead of returning null
+                        _logger.Debug("FindScene: Multiple studio matches ({0}), disambiguating using fuzzy title score", movies.Count);
+                        var bestMatch = movies
+                            .Select(m => FuzzyMatchReleaseTokens(parsedMovieInfo.ReleaseTokens, m, new List<Credit>()))
+                            .Where(r => r.score > 0)
+                            .OrderByDescending(r => r.score)
+                            .FirstOrDefault();
+
+                        if (bestMatch.movie != null)
+                        {
+                            _logger.Debug("FindScene: Disambiguated to '{0}' with score {1}", bestMatch.movie.Title, bestMatch.score);
+                            result = bestMatch.movie;
+                        }
+                        else
+                        {
+                            _logger.Debug("FindScene: Could not disambiguate between {0} studio matches, returning null", movies.Count);
+                        }
+                    }
+                    else
+                    {
+                        _logger.Debug("FindScene: No matches found across {0} studios", studios.Count);
+                    }
                 }
                 else
                 {
@@ -794,8 +818,9 @@ namespace NzbDrone.Core.Movies
                 fuzzyCreditsLookup.TryGetValue(movie.MovieMetadata.Value.Id, out var movieCredits);
                 var fuzzyMatch = FuzzyMatchReleaseTokens(releaseTokens, movie, movieCredits ?? new List<Credit>());
 
-                // TODO: Add configuration setting
-                if (fuzzyMatch.score >= 80)
+                // SM-2: Tune fuzzy match threshold and add tiered matching
+                // Lowered threshold to 70% to catch valid releases with minor differences
+                if (fuzzyMatch.score >= 70)
                 {
                     fuzzyMatchMoviesWithScores.Add(fuzzyMatch);
                 }
@@ -805,8 +830,21 @@ namespace NzbDrone.Core.Movies
             {
                 // There can be only one
                 var highest = fuzzyMatchMoviesWithScores.OrderByDescending(m => m.score).First();
-                _logger.Info("{0}: Returning fuzzy matched movie [{1} - {2}]", methodName, highest.movie.Title, highest.movie.ForeignId);
-                return highest.movie;
+
+                if (highest.score >= 90)
+                {
+                    _logger.Info("{0}: Returning fuzzy matched movie (High Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
+                    return highest.movie;
+                }
+
+                if (interactiveSearch && highest.score >= 70)
+                {
+                    _logger.Info("{0}: Returning fuzzy matched movie (Interactive/Medium Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
+                    return highest.movie;
+                }
+
+                _logger.Info("{0}: Skipping fuzzy matched movie (Low Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
+                return null;
             }
 
             if (hasReleaseDate)
@@ -873,8 +911,28 @@ namespace NzbDrone.Core.Movies
                             parsedMovieTitle,
                             foreignId);
 
-                if (matches.Count == 1)
+                if (matches.Count >= 1)
                 {
+                    // SM-3: Fix multiple-match clearing logic
+                    // If multiple matches, disambiguate using fuzzy score instead of failing
+                    if (matches.Count > 1)
+                    {
+                        _logger.Debug("{0}: Multiple matches found ({1}), using fuzzy score to disambiguate", methodName, matches.Count);
+
+                        var bestMatch = matches.Select(m =>
+                        {
+                            // Re-calculate fuzzy score for disambiguation
+                            // We use the raw releaseTokens here for best comparison
+                            var score = FuzzySharp.Fuzz.Ratio(releaseTokens.CleanMovieTitle().StripSpaces(), m.Key.CleanTitle);
+                            return new { Movie = m.Key, Score = score };
+                        })
+                        .OrderByDescending(x => x.Score)
+                        .First();
+
+                        _logger.Debug("{0}: Disambiguated to {1} with score {2}", methodName, bestMatch.Movie, bestMatch.Score);
+                        return bestMatch.Movie;
+                    }
+
                     return matches.First().Key;
                 }
 
@@ -1128,8 +1186,9 @@ namespace NzbDrone.Core.Movies
                     }
                     else
                     {
-                        // add a non-match if we can't verify the date
-                        matches = new Dictionary<Movie, MovieParseMatchType>();
+                        // SM-5: Fix date verification removing match when movie date is null
+                        // Skip date verification when movie ReleaseDate is null (don't penalize missing metadata)
+                        _logger.Debug("Skipping date verification for {0} because movie has no release date", match.Key);
                     }
                 }
 
@@ -1250,7 +1309,8 @@ namespace NzbDrone.Core.Movies
             var normalizedTitle = releaseTokens.CleanMovieTitle().StripSpaces();
             if (string.IsNullOrWhiteSpace(normalizedTitle) || string.IsNullOrWhiteSpace(movie.CleanTitle))
             {
-                return (null, 0);
+                // SM-4: Return explicit 0 score instead of null movie to prevent potential null ref errors
+                return (movie, 0);
             }
 
             // Remove performer and character names from the normalized title to improve matching accuracy
