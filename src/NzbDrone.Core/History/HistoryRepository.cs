@@ -12,12 +12,13 @@ namespace NzbDrone.Core.History
     public interface IHistoryRepository : IBasicRepository<MovieHistory>
     {
         List<QualityModel> GetBestQualityInHistory(int movieId);
+        MovieHistory MostRecentForMovie(int movieId);
+        List<MovieHistory> FindByMovieId(int movieId);
         MovieHistory MostRecentForDownloadId(string downloadId);
         List<MovieHistory> FindByDownloadId(string downloadId);
         List<MovieHistory> FindDownloadHistory(int movieId, QualityModel quality);
         List<MovieHistory> GetByMovieId(int movieId, MovieHistoryEventType? eventType);
         void DeleteForMovies(List<int> movieIds);
-        MovieHistory MostRecentForMovie(int movieId);
         List<MovieHistory> Since(DateTime date, MovieHistoryEventType? eventType);
         PagingSpec<MovieHistory> GetPaged(PagingSpec<MovieHistory> pagingSpec, int[] languages, int[] qualities);
     }
@@ -34,6 +35,18 @@ namespace NzbDrone.Core.History
             var history = Query(x => x.MovieId == movieId);
 
             return history.Select(h => h.Quality).ToList();
+        }
+
+        public MovieHistory MostRecentForMovie(int movieId)
+        {
+            return Query(x => x.MovieId == movieId).MaxBy(h => h.Date);
+        }
+
+        public List<MovieHistory> FindByMovieId(int movieId)
+        {
+            return Query(h => h.MovieId == movieId)
+                .OrderByDescending(h => h.Date)
+                .ToList();
         }
 
         public MovieHistory MostRecentForDownloadId(string downloadId)
@@ -77,11 +90,6 @@ namespace NzbDrone.Core.History
             Delete(c => movieIds.Contains(c.MovieId));
         }
 
-        public MovieHistory MostRecentForMovie(int movieId)
-        {
-            return Query(x => x.MovieId == movieId).MaxBy(h => h.Date);
-        }
-
         public List<MovieHistory> Since(DateTime date, MovieHistoryEventType? eventType)
         {
             var builder = new SqlBuilder(_database.DatabaseType)
@@ -99,20 +107,30 @@ namespace NzbDrone.Core.History
 
         public PagingSpec<MovieHistory> GetPaged(PagingSpec<MovieHistory> pagingSpec, int[] languages, int[] qualities)
         {
-            pagingSpec.Records = GetPagedRecords(PagedBuilder(languages, qualities), pagingSpec, PagedQuery);
+            var sortingByQuality = string.Equals(pagingSpec.SortKey, "quality", StringComparison.OrdinalIgnoreCase);
+            var customSortExpression = sortingByQuality ? QualityRankJoin.SortExpression : null;
+
+            pagingSpec.Records = GetPagedRecords(PagedBuilder(languages, qualities, sortingByQuality), pagingSpec, PagedQuery, customSortExpression);
 
             var countTemplate = $"SELECT COUNT(*) FROM (SELECT /**select**/ FROM \"{TableMapping.Mapper.TableNameMapping(typeof(MovieHistory))}\" /**join**/ /**innerjoin**/ /**leftjoin**/ /**where**/ /**groupby**/ /**having**/) AS \"Inner\"";
-            pagingSpec.TotalRecords = GetPagedRecordCount(PagedBuilder(languages, qualities).Select(typeof(MovieHistory)), pagingSpec, countTemplate);
+            pagingSpec.TotalRecords = GetPagedRecordCount(PagedBuilder(languages, qualities, sortingByQuality).Select(typeof(MovieHistory)), pagingSpec, countTemplate);
 
             return pagingSpec;
         }
 
-        private SqlBuilder PagedBuilder(int[] languages, int[] qualities)
+        private SqlBuilder PagedBuilder(int[] languages, int[] qualities) => PagedBuilder(languages, qualities, false);
+
+        private SqlBuilder PagedBuilder(int[] languages, int[] qualities, bool joinQualityRanks)
         {
             var builder = Builder()
                 .Join<MovieHistory, Movie>((h, m) => h.MovieId == m.Id)
                 .Join<Movie, QualityProfile>((m, p) => m.QualityProfileId == p.Id)
                 .LeftJoin<Movie, MovieMetadata>((m, mm) => m.MovieMetadataId == mm.Id);
+
+            if (joinQualityRanks)
+            {
+                builder.LeftJoin(QualityRankJoin.Build(_database.DatabaseType, "History", "Movies"));
+            }
 
             if (languages is { Length: > 0 })
             {

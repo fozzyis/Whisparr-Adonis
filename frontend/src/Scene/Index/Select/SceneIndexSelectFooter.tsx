@@ -1,63 +1,51 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useSelect } from 'App/SelectContext';
-import AppState from 'App/State/AppState';
-import { RENAME_MOVIE } from 'Commands/commandNames';
+import { DELETE_MOVIE_FILES, RENAME_MOVIE } from 'Commands/commandNames';
+import { useCommandExecuting } from 'Commands/useCommands';
 import SpinnerButton from 'Components/Link/SpinnerButton';
 import PageContentFooter from 'Components/Page/PageContentFooter';
-import usePrevious from 'Helpers/Hooks/usePrevious';
 import { kinds } from 'Helpers/Props';
-import { saveMovieEditor } from 'Store/Actions/movieActions';
-import { fetchRootFolders } from 'Store/Actions/rootFolderActions';
-import createCommandExecutingSelector from 'Store/Selectors/createCommandExecutingSelector';
+import DeleteMovieFilesModal from 'Movie/Index/Select/Delete/Files/DeleteMovieFilesModal';
+import Movie from 'Movie/Movie';
 import translate from 'Utilities/String/translate';
 import getSelectedIds from 'Utilities/Table/getSelectedIds';
-import DeleteSceneModal from './Delete/DeleteSceneModal';
+import { DeleteSceneModal } from './Delete/DeleteSceneModal';
+import { useDeleteSceneModalFooterHandler } from './Delete/useDeleteSceneModalFooterHandler';
 import EditScenesModal from './Edit/EditScenesModal';
+import { useEditScenesModalMutation } from './Edit/useEditScenesModalMutation';
 import OrganizeScenesModal from './Organize/OrganizeScenesModal';
 import TagsModal from './Tags/TagsModal';
-import styles from './SceneIndexSelectFooter.css';
+import styles from './SceneIndexSelectFooter.module.css';
 
 interface SavePayload {
   monitored?: boolean;
   qualityProfileId?: number;
   rootFolderPath?: string;
-  moveFiles?: boolean;
+  searchOnAdd?: boolean;
 }
 
-const sceneEditorSelector = createSelector(
-  (state: AppState) => state.movies,
-  (scenes) => {
-    const { isSaving, isDeleting, deleteError } = scenes;
+interface SceneIndexSelectFooterProps {
+  items: Movie[];
+}
 
-    return {
-      isSaving,
-      isDeleting,
-      deleteError,
-    };
-  }
-);
+function SceneIndexSelectFooter({
+  items,
+}: Readonly<SceneIndexSelectFooterProps>) {
+  const isOrganizingMovies = useCommandExecuting(RENAME_MOVIE);
+  const isDeletingFiles = useCommandExecuting(DELETE_MOVIE_FILES);
 
-function SceneIndexSelectFooter() {
-  const { isSaving, isDeleting, deleteError } =
-    useSelector(sceneEditorSelector);
+  // `/movie/editor` serves both buttons, but they spin independently, so each
+  // gets its own mutation rather than sharing one `isPending`.
+  const editMutation = useEditScenesModalMutation();
+  const tagsMutation = useEditScenesModalMutation();
 
-  const isOrganizingScenes = useSelector(
-    createCommandExecutingSelector(RENAME_MOVIE)
-  );
-
-  const dispatch = useDispatch();
-
+  const [isDeleteSceneModalOpen, setIsDeleteSceneModalOpen] = useState(false);
+  const [isDeleteFilesModalOpen, setIsDeleteFilesModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isOrganizeModalOpen, setIsOrganizeModalOpen] = useState(false);
   const [isTagsModalOpen, setIsTagsModalOpen] = useState(false);
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [isSavingScenes, setIsSavingScenes] = useState(false);
-  const [isSavingTags, setIsSavingTags] = useState(false);
-  const previousIsDeleting = usePrevious(isDeleting);
 
-  const [selectState, selectDispatch] = useSelect();
+  const [selectState] = useSelect();
   const { selectedState } = selectState;
 
   const sceneIds = useMemo(() => {
@@ -76,17 +64,14 @@ function SceneIndexSelectFooter() {
 
   const onSavePress = useCallback(
     (payload: SavePayload) => {
-      setIsSavingScenes(true);
       setIsEditModalOpen(false);
 
-      dispatch(
-        saveMovieEditor({
-          ...payload,
-          movieIds: sceneIds,
-        })
-      );
+      editMutation.mutate({
+        movieIds: sceneIds,
+        ...payload,
+      });
     },
-    [sceneIds, dispatch]
+    [sceneIds, editMutation]
   );
 
   const onOrganizePress = useCallback(() => {
@@ -107,44 +92,39 @@ function SceneIndexSelectFooter() {
 
   const onApplyTagsPress = useCallback(
     (tags: number[], applyTags: string) => {
-      setIsSavingTags(true);
       setIsTagsModalOpen(false);
 
-      dispatch(
-        saveMovieEditor({
-          movieIds: sceneIds,
-          tags,
-          applyTags,
-        })
-      );
+      tagsMutation.mutate({
+        movieIds: sceneIds,
+        tags,
+        applyTags: applyTags as 'add' | 'remove' | 'replace',
+      });
     },
-    [sceneIds, dispatch]
+    [sceneIds, tagsMutation]
   );
 
-  const onDeletePress = useCallback(() => {
-    setIsDeleteModalOpen(true);
-  }, [setIsDeleteModalOpen]);
-
   const onDeleteModalClose = useCallback(() => {
-    setIsDeleteModalOpen(false);
+    setIsDeleteSceneModalOpen(false);
   }, []);
 
-  useEffect(() => {
-    if (!isSaving) {
-      setIsSavingScenes(false);
-      setIsSavingTags(false);
-    }
-  }, [isSaving]);
+  const onDeleteFilesPress = useCallback(() => {
+    setIsDeleteFilesModalOpen(true);
+  }, []);
 
-  useEffect(() => {
-    if (previousIsDeleting && !isDeleting && !deleteError) {
-      selectDispatch({ type: 'unselectAll' });
-    }
-  }, [previousIsDeleting, isDeleting, deleteError, selectDispatch]);
+  const onDeleteFilesModalClose = useCallback(() => {
+    setIsDeleteFilesModalOpen(false);
+  }, []);
 
-  useEffect(() => {
-    dispatch(fetchRootFolders());
-  }, [dispatch]);
+  const onDeleteSelectedPress = useCallback(() => {
+    setIsDeleteSceneModalOpen(true);
+  }, []);
+
+  // Handler for when delete is confirmed in modal
+  const { onDeletePress, isPending: isDeletePending } =
+    useDeleteSceneModalFooterHandler({
+      sceneIds,
+      onModalClose: onDeleteModalClose,
+    });
 
   const anySelected = selectedCount > 0;
 
@@ -153,39 +133,45 @@ function SceneIndexSelectFooter() {
       <div className={styles.buttons}>
         <div className={styles.actionButtons}>
           <SpinnerButton
-            isSpinning={isSaving && isSavingScenes}
-            isDisabled={!anySelected || isOrganizingScenes}
+            isSpinning={editMutation.isPending}
+            isDisabled={!anySelected}
             onPress={onEditPress}
           >
             {translate('Edit')}
           </SpinnerButton>
-
           <SpinnerButton
             kind={kinds.WARNING}
-            isSpinning={isOrganizingScenes}
-            isDisabled={!anySelected || isOrganizingScenes}
+            isSpinning={isOrganizingMovies}
+            isDisabled={!anySelected || isOrganizingMovies}
             onPress={onOrganizePress}
           >
             {translate('RenameFiles')}
           </SpinnerButton>
 
           <SpinnerButton
-            isSpinning={isSaving && isSavingTags}
-            isDisabled={!anySelected || isOrganizingScenes}
+            isSpinning={tagsMutation.isPending}
+            isDisabled={!anySelected}
             onPress={onTagsPress}
           >
             {translate('SetTags')}
           </SpinnerButton>
-        </div>
 
-        <div className={styles.deleteButtons}>
           <SpinnerButton
+            isSpinning={isDeletePending}
+            isDisabled={!anySelected}
             kind={kinds.DANGER}
-            isSpinning={isDeleting}
-            isDisabled={!anySelected || isDeleting}
-            onPress={onDeletePress}
+            onPress={onDeleteSelectedPress}
           >
             {translate('Delete')}
+          </SpinnerButton>
+
+          <SpinnerButton
+            isSpinning={isDeletingFiles}
+            isDisabled={!anySelected || isDeletingFiles}
+            kind={kinds.DANGER}
+            onPress={onDeleteFilesPress}
+          >
+            {translate('DeleteFiles')}
           </SpinnerButton>
         </div>
       </div>
@@ -204,6 +190,7 @@ function SceneIndexSelectFooter() {
       <TagsModal
         isOpen={isTagsModalOpen}
         sceneIds={sceneIds}
+        items={items}
         onApplyTagsPress={onApplyTagsPress}
         onModalClose={onTagsModalClose}
       />
@@ -211,13 +198,23 @@ function SceneIndexSelectFooter() {
       <OrganizeScenesModal
         isOpen={isOrganizeModalOpen}
         sceneIds={sceneIds}
+        items={items}
         onModalClose={onOrganizeModalClose}
       />
 
       <DeleteSceneModal
-        isOpen={isDeleteModalOpen}
+        isOpen={isDeleteSceneModalOpen}
         sceneIds={sceneIds}
+        onDeletePress={onDeletePress}
         onModalClose={onDeleteModalClose}
+      />
+
+      <DeleteMovieFilesModal
+        isOpen={isDeleteFilesModalOpen}
+        itemType="scene"
+        movieIds={sceneIds}
+        items={items}
+        onModalClose={onDeleteFilesModalClose}
       />
     </PageContentFooter>
   );

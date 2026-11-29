@@ -3,7 +3,7 @@ import React, { SyntheticEvent, useCallback, useMemo } from 'react';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
 import { icons } from 'Helpers/Props';
 import translate from 'Utilities/String/translate';
-import styles from './MonitorToggleButton.css';
+import styles from './MonitorToggleButton.module.css';
 
 interface MonitorToggleButtonProps {
   className?: string;
@@ -15,9 +15,18 @@ interface MonitorToggleButtonProps {
   tooltip?: string;
   isSaving?: boolean;
   onPress: (
-    value: boolean | { monitored: boolean; moviesMonitored: boolean },
+    value: MonitorTogglePressValue,
     options: { shiftKey: boolean }
   ) => unknown;
+}
+
+// `onPress` is handed an object only when `type` selects one of the two-state
+// movie/scene toggles; every other caller gets a bare boolean.
+export type MonitorTogglePressValue =
+  boolean | { monitored: boolean; moviesMonitored: boolean };
+
+export function getToggledMonitored(value: MonitorTogglePressValue) {
+  return typeof value === 'boolean' ? value : value.monitored;
 }
 
 function getTooltip(
@@ -29,6 +38,7 @@ function getTooltip(
   if (tooltip) return tooltip;
   if (isDisabled)
     return 'Cannot toggle monitored state when movie is unmonitored';
+
   if (monitored) {
     const monitoredLabels: Record<string, string> = {
       movieMonitor: translate('ToggleMonitoredToUnmonitoredMovies'),
@@ -36,6 +46,7 @@ function getTooltip(
     };
     return monitoredLabels[type ?? ''] ?? 'Monitored, click to unmonitor';
   }
+
   const unMonitoredLabels: Record<string, string> = {
     movieMonitor: translate('ToggleUnmonitoredToMonitoredMovies'),
     sceneMonitor: translate('ToggleUnmonitoredToMonitoredScenes'),
@@ -60,6 +71,7 @@ function MonitorToggleButton(props: MonitorToggleButtonProps) {
   } = props;
 
   let monitorType: 'movie' | 'scene' | undefined = undefined;
+
   switch (type) {
     case 'movieMonitor':
       monitorType = 'movie';
@@ -74,6 +86,7 @@ function MonitorToggleButton(props: MonitorToggleButtonProps) {
   const monitoredValue = monitorType === 'movie' ? moviesMonitored : monitored;
 
   let iconName = icons.UNMONITORED;
+
   if (monitorType) {
     const iconSet =
       monitorType === 'movie'
@@ -92,6 +105,7 @@ function MonitorToggleButton(props: MonitorToggleButtonProps) {
   const handlePress = useCallback(
     (event: SyntheticEvent<HTMLLinkElement, MouseEvent>) => {
       const shiftKey = event.nativeEvent.shiftKey;
+
       if (type === 'movieMonitor') {
         onPress({ monitored, moviesMonitored: !moviesMonitored }, { shiftKey });
       } else if (type === 'sceneMonitor') {
@@ -109,6 +123,7 @@ function MonitorToggleButton(props: MonitorToggleButtonProps) {
       name={iconName}
       size={size}
       title={title}
+      aria-label={title}
       isDisabled={isDisabled}
       isSpinning={isSaving}
       {...otherProps}

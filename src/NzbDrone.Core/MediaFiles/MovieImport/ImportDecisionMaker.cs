@@ -6,7 +6,6 @@ using NzbDrone.Common.Disk;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Core.Configuration;
-using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.TrackedDownloads;
 using NzbDrone.Core.MediaFiles.MediaInfo;
@@ -36,7 +35,7 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
         private readonly IDiskProvider _diskProvider;
         private readonly IDetectSample _detectSample;
         private readonly ITrackedDownloadService _trackedDownloadService;
-        private readonly ICustomFormatCalculationService _formatCalculator;
+        private readonly ILocalMovieCustomFormatCalculationService _formatCalculator;
         private readonly IVideoFileInfoReader _videoFileInfoReader;
         private readonly IConfigService _configService;
         private readonly Logger _logger;
@@ -49,7 +48,7 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
                                    IDiskProvider diskProvider,
                                    IDetectSample detectSample,
                                    ITrackedDownloadService trackedDownloadService,
-                                   ICustomFormatCalculationService formatCalculator,
+                                   ILocalMovieCustomFormatCalculationService formatCalculator,
                                    IVideoFileInfoReader videoFileInfoReader,
                                    IConfigService configService,
                                    Logger logger)
@@ -236,17 +235,9 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
 
                 if (localMovie.Movie.MovieMetadata.Value.ItemType == ItemType.Movie)
                 {
-                    if (localMovie.Movie == null)
-                    {
-                        decision = new ImportDecision(localMovie, new ImportRejection(ImportRejectionReason.InvalidMovie, "Invalid movie"));
-                    }
-                    else
-                    {
-                        localMovie.CustomFormats = _formatCalculator.ParseCustomFormat(localMovie);
-                        localMovie.CustomFormatScore = localMovie.Movie.QualityProfile?.CalculateCustomFormatScore(localMovie.CustomFormats) ?? 0;
+                    _formatCalculator.UpdateMovieCustomFormats(localMovie);
 
-                        decision = GetDecision(localMovie, downloadClientItem);
-                    }
+                    decision = GetDecision(localMovie, downloadClientItem);
                 }
                 else
                 {
@@ -260,26 +251,10 @@ namespace NzbDrone.Core.MediaFiles.MovieImport
                         }
                     }
 
-                    var matchedMovie = new Movie();
+                    // Switch the movie so that the QualityProfile is populated
+                    localMovie.Movie = _movieService.GetMovie(localMovie.Movie.Id);
 
-                    if (localMovie.Movie != null)
-                    {
-                        matchedMovie = _movieService.GetMovie(localMovie.Movie.Id);
-
-                        // Switch the movie so that the QualityProfile is populated
-                        localMovie.Movie = matchedMovie;
-                    }
-                    else
-                    {
-                        matchedMovie = _movieService.FindScene(fileMovieInfo);
-                        if (matchedMovie.Title != localMovie.Movie.Title)
-                        {
-                            decision = new ImportDecision(localMovie, new ImportRejection(ImportRejectionReason.UnknownMovie, "Movie title does not match identified scene title"));
-                        }
-                    }
-
-                    localMovie.CustomFormats = _formatCalculator.ParseCustomFormat(localMovie);
-                    localMovie.CustomFormatScore = localMovie.Movie.QualityProfile?.CalculateCustomFormatScore(localMovie.CustomFormats) ?? 0;
+                    _formatCalculator.UpdateMovieCustomFormats(localMovie);
 
                     decision = GetDecision(localMovie, downloadClientItem);
                 }

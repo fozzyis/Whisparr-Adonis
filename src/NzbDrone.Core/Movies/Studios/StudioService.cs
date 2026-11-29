@@ -1,13 +1,15 @@
 using System.Collections.Generic;
 using System.Linq;
 using NzbDrone.Common.Cache;
+using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Movies.Studios.Events;
+using NzbDrone.Core.MovieStats;
 using NzbDrone.Core.Parser;
 
 namespace NzbDrone.Core.Movies.Studios
 {
-    public interface IStudioService
+    public interface IStudioService : IHandleAsync<StudioUpdatedEvent>
     {
         Studio AddStudio(Studio studio);
         List<Studio> AddStudios(List<Studio> studios);
@@ -18,11 +20,15 @@ namespace NzbDrone.Core.Movies.Studios
         List<Studio> SearchStudios(string query);
         List<Studio> GetAllStudios();
         List<string> AllStudioForeignIds();
+        List<int> AllStudioIdsByLastInfoSync();
         Studio Update(Studio performer);
         List<Studio> Update(List<Studio> studios);
         Studio FindByTitle(string title);
         List<Studio> FindAllByTitle(string title);
         void RemoveStudio(Studio studio);
+        PagingSpec<Studio> Paged(PagingSpec<Studio> pagingSpec);
+        public int Count();
+        int CountByQualityProfile(int qualityProfileId);
     }
 
     public class StudioService : IStudioService
@@ -30,23 +36,32 @@ namespace NzbDrone.Core.Movies.Studios
         private readonly IStudioRepository _studioRepo;
         private readonly IEventAggregator _eventAggregator;
         private readonly ICacheManager _cacheManager;
+        private readonly IMovieRepository _movieRepository;
+        private readonly IMovieStatisticsService _movieStatisticsService;
         private readonly string _cacheName;
 
-        public StudioService(IStudioRepository studioRepo, IEventAggregator eventAggregator, ICacheManager cacheManager)
+        public StudioService(
+            IStudioRepository studioRepo,
+            IEventAggregator eventAggregator,
+            ICacheManager cacheManager,
+            IMovieRepository movieRepository,
+            IMovieStatisticsService movieStatisticsService)
         {
             _studioRepo = studioRepo;
             _eventAggregator = eventAggregator;
             _cacheManager = cacheManager;
+            _movieRepository = movieRepository;
+            _movieStatisticsService = movieStatisticsService;
             _cacheName = "Whisparr.Api.V3.Studios.StudioResource_studioResources";
         }
 
-        public Studio AddStudio(Studio newStudio)
+        public Studio AddStudio(Studio studio)
         {
-            var studio = _studioRepo.Insert(newStudio);
+            var newStudio = _studioRepo.Insert(studio);
 
-            _eventAggregator.PublishEvent(new StudioAddedEvent(GetById(studio.Id)));
+            _eventAggregator.PublishEvent(new StudioAddedEvent(newStudio));
 
-            return studio;
+            return newStudio;
         }
 
         public List<Studio> AddStudios(List<Studio> studios)
@@ -76,8 +91,9 @@ namespace NzbDrone.Core.Movies.Studios
         public Studio Update(Studio studio)
         {
             RemoveStudioResourcesCache(studio.ForeignId);
-
-            return _studioRepo.Update(studio);
+            var updatedStudio = _studioRepo.Update(studio);
+            _eventAggregator.PublishEvent(new StudioUpdatedEvent(updatedStudio));
+            return updatedStudio;
         }
 
         public List<Studio> Update(List<Studio> studios)
@@ -87,6 +103,7 @@ namespace NzbDrone.Core.Movies.Studios
             foreach (var studio in studios)
             {
                 RemoveStudioResourcesCache(studio.ForeignId);
+                _eventAggregator.PublishEvent(new StudioUpdatedEvent(studio));
             }
 
             return studios;
@@ -145,6 +162,26 @@ namespace NzbDrone.Core.Movies.Studios
             return _studioRepo.AllStudioForeignIds();
         }
 
+        public List<int> AllStudioIdsByLastInfoSync()
+        {
+            return _studioRepo.AllStudioIdsByLastInfoSync();
+        }
+
+        public PagingSpec<Studio> Paged(PagingSpec<Studio> pagingSpec)
+        {
+            return _studioRepo.GetPaged(pagingSpec);
+        }
+
+        public int Count()
+        {
+            return _studioRepo.Count();
+        }
+
+        public int CountByQualityProfile(int qualityProfileId)
+        {
+            return _studioRepo.Count(s => s.QualityProfileId == qualityProfileId);
+        }
+
         private void RemoveStudioResourcesCache(string foreignId)
         {
             var studioResourcesCache = _cacheManager.FindCache(_cacheName);
@@ -152,6 +189,25 @@ namespace NzbDrone.Core.Movies.Studios
             {
                 studioResourcesCache.Remove(foreignId);
             }
+        }
+
+        public void HandleAsync(StudioUpdatedEvent message)
+        {
+            var movies = _movieRepository.GetByStudioForeignId(message.Studio.ForeignId);
+            var ids = movies.Select(x => x.Id).ToList();
+            var movieStats = _movieStatisticsService.MovieStatistics(ids);
+
+            message.Studio.MovieCount = movieStats
+                .Where(stat => movies.Any(m => m.Id == stat.MovieId && m.MovieMetadata.Value.ItemType == ItemType.Movie))
+                .Sum(stat => stat.MovieFileCount);
+            message.Studio.SceneCount = movieStats
+                .Where(stat => movies.Any(m => m.Id == stat.MovieId && m.MovieMetadata.Value.ItemType == ItemType.Scene))
+                .Sum(stat => stat.MovieFileCount);
+            message.Studio.TotalMovieCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Movie);
+            message.Studio.TotalSceneCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Scene);
+            message.Studio.SizeOnDisk = movieStats.Sum(x => x.SizeOnDisk);
+
+            _studioRepo.Update(message.Studio);
         }
     }
 }

@@ -1,37 +1,26 @@
 import React, { useCallback, useMemo } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import { useSelect } from 'App/SelectContext';
-import ClientSideCollectionAppState from 'App/State/ClientSideCollectionAppState';
-import MoviesAppState, { MovieIndexAppState } from 'App/State/MoviesAppState';
 import { REFRESH_MOVIE } from 'Commands/commandNames';
+import { useCommandExecuting, useExecuteCommand } from 'Commands/useCommands';
 import PageToolbarButton from 'Components/Page/Toolbar/PageToolbarButton';
 import { icons } from 'Helpers/Props';
-import { executeCommand } from 'Store/Actions/commandActions';
-import createCommandExecutingSelector from 'Store/Selectors/createCommandExecutingSelector';
-import createMovieClientSideCollectionItemsSelector from 'Store/Selectors/createMovieClientSideCollectionItemsSelector';
+import Movie from 'Movie/Movie';
 import translate from 'Utilities/String/translate';
 import getSelectedIds from 'Utilities/Table/getSelectedIds';
 
 interface MovieIndexRefreshMovieButtonProps {
   isSelectMode: boolean;
-  selectedFilterKey: string;
+  selectedFilterKey: string | number;
+  items: Movie[];
 }
 
 function MovieIndexRefreshMovieButton(
   props: MovieIndexRefreshMovieButtonProps
 ) {
-  const isRefreshing = useSelector(
-    createCommandExecutingSelector(REFRESH_MOVIE)
-  );
-  const {
-    items,
-    totalItems,
-  }: MoviesAppState & MovieIndexAppState & ClientSideCollectionAppState =
-    useSelector(
-      createMovieClientSideCollectionItemsSelector('movieIndex', 'movie')
-    );
+  const { items } = props;
+  const isRefreshing = useCommandExecuting(REFRESH_MOVIE);
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const { isSelectMode, selectedFilterKey } = props;
   const [selectState] = useSelect();
   const { selectedState } = selectState;
@@ -56,19 +45,17 @@ function MovieIndexRefreshMovieButton(
       : translate('UpdateAll');
 
   const onPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: moviesToRefresh,
-      })
-    );
-  }, [dispatch, moviesToRefresh]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: moviesToRefresh,
+    });
+  }, [moviesToRefresh, executeCommand]);
 
   return (
     <PageToolbarButton
       label={isSelectMode ? refreshSelectLabel : refreshIndexLabel}
       isSpinning={isRefreshing}
-      isDisabled={!totalItems}
+      isDisabled={!items.length || isRefreshing}
       iconName={icons.REFRESH}
       onPress={onPress}
     />

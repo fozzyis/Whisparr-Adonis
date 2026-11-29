@@ -1,14 +1,10 @@
-import React, { useCallback, useEffect } from 'react';
-import { useDispatch } from 'react-redux';
+import React from 'react';
 import Modal from 'Components/Modal/Modal';
-import usePrevious from 'Helpers/Hooks/usePrevious';
-import { clearPendingChanges } from 'Store/Actions/baseActions';
 import AddNewMovieCollectionMovieModalContent, {
   AddNewMovieCollectionMovieModalContentProps,
 } from './AddNewMovieCollectionMovieModalContent';
 
-interface AddNewCollectionMovieModalProps
-  extends AddNewMovieCollectionMovieModalContentProps {
+interface AddNewCollectionMovieModalProps extends AddNewMovieCollectionMovieModalContentProps {
   isOpen: boolean;
 }
 
@@ -17,26 +13,14 @@ function AddNewMovieCollectionMovieModal({
   onModalClose,
   ...otherProps
 }: AddNewCollectionMovieModalProps) {
-  const dispatch = useDispatch();
-
-  const wasOpen = usePrevious(isOpen);
-
-  const handleModalClose = useCallback(() => {
-    dispatch(clearPendingChanges({ section: 'movieCollections' }));
-    onModalClose();
-  }, [dispatch, onModalClose]);
-
-  useEffect(() => {
-    if (wasOpen && !isOpen) {
-      dispatch(clearPendingChanges({ section: 'movieCollections' }));
-    }
-  }, [wasOpen, isOpen, dispatch]);
-
   return (
-    <Modal isOpen={isOpen} onModalClose={handleModalClose}>
+    // `Modal` renders nothing while closed, so the content unmounts and its
+    // local state resets on every open. That is what the two
+    // `clearPendingChanges` dispatches did.
+    <Modal isOpen={isOpen} onModalClose={onModalClose}>
       <AddNewMovieCollectionMovieModalContent
         {...otherProps}
-        onModalClose={handleModalClose}
+        onModalClose={onModalClose}
       />
     </Modal>
   );

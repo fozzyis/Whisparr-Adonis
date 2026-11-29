@@ -1,13 +1,14 @@
 import classNames from 'classnames';
 import moment from 'moment';
-import React from 'react';
-import { useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
-import AppState from 'App/State/AppState';
+import React, { useMemo } from 'react';
+import { useCalendarOption } from 'Calendar/calendarOptionsStore';
 import * as calendarViews from 'Calendar/calendarViews';
 import CalendarEvent from 'Calendar/Events/CalendarEvent';
+import useCalendar, { useCalendarTime } from 'Calendar/useCalendar';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import { CalendarEvent as CalendarEventModel } from 'typings/Calendar';
-import styles from './CalendarDay.css';
+import translate from 'Utilities/String/translate';
+import styles from './CalendarDay.module.css';
 
 function sort(items: CalendarEventModel[]) {
   return items.sort((a, b) => {
@@ -18,24 +19,23 @@ function sort(items: CalendarEventModel[]) {
   });
 }
 
-function createCalendarEventsConnector(date: string) {
-  return createSelector(
-    (state: AppState) => state.calendar.items,
-    (items) => {
-      const momentDate = moment(date);
+function useCalendarEvents(date: string) {
+  const { data: items } = useCalendar();
 
-      const filtered = items.filter(({ releaseDate }) => {
-        return releaseDate && momentDate.isSame(moment(releaseDate), 'day');
-      });
+  return useMemo(() => {
+    const momentDate = moment(date);
 
-      return sort(
-        filtered.map((item) => ({
-          isGroup: false,
-          ...item,
-        }))
-      );
-    }
-  );
+    const filtered = items.filter(({ releaseDate }) => {
+      return releaseDate && momentDate.isSame(moment(releaseDate), 'day');
+    });
+
+    return sort(
+      filtered.map((item) => ({
+        isGroup: false,
+        ...item,
+      }))
+    );
+  }, [date, items]);
 }
 
 interface CalendarDayProps {
@@ -44,10 +44,13 @@ interface CalendarDayProps {
 }
 
 function CalendarDay({ date, isTodaysDate }: CalendarDayProps) {
-  const { time, view } = useSelector((state: AppState) => state.calendar);
-  const events = useSelector(createCalendarEventsConnector(date));
+  const time = useCalendarTime();
+  const view = useCalendarOption('view');
+  const events = useCalendarEvents(date);
+  const { longDateFormat } = useUiSettingsValues();
+  const momentDate = moment(date);
 
-  const ref = React.useRef<HTMLDivElement>(null);
+  const ref = React.useRef<HTMLTableCellElement>(null);
 
   React.useEffect(() => {
     if (isTodaysDate && view === calendarViews.MONTH && ref.current) {
@@ -56,7 +59,7 @@ function CalendarDay({ date, isTodaysDate }: CalendarDayProps) {
   }, [time, isTodaysDate, view]);
 
   return (
-    <div
+    <td
       ref={ref}
       className={classNames(
         styles.day,
@@ -72,9 +75,20 @@ function CalendarDay({ date, isTodaysDate }: CalendarDayProps) {
               styles.isDifferentMonth
           )}
         >
-          {moment(date).date()}
+          <time
+            dateTime={momentDate.format('YYYY-MM-DD')}
+            aria-current={isTodaysDate ? 'date' : undefined}
+          >
+            <span className={styles.fullDate}>
+              {momentDate.format(longDateFormat)}
+            </span>
+            <span aria-hidden={true}>{momentDate.date()}</span>
+          </time>
         </div>
       )}
+      {!events.length && view === calendarViews.DAY ? (
+        <div className={styles.noEvents}>{translate('NoReleasesOnDay')}</div>
+      ) : null}
       <div>
         {events.map((event) => {
           return (
@@ -82,7 +96,7 @@ function CalendarDay({ date, isTodaysDate }: CalendarDayProps) {
           );
         })}
       </div>
-    </div>
+    </td>
   );
 }
 

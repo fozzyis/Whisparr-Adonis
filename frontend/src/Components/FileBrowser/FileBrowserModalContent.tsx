@@ -19,7 +19,7 @@ import { useSystemStatusData } from 'System/Status/useSystemStatus';
 import { InputChanged } from 'typings/inputs';
 import translate from 'Utilities/String/translate';
 import FileBrowserRow from './FileBrowserRow';
-import styles from './FileBrowserModalContent.css';
+import styles from './FileBrowserModalContent.module.css';
 
 const columns: Column[] = [
   {
@@ -44,18 +44,17 @@ export interface FileBrowserModalContentProps {
   onModalClose: () => void;
 }
 
-function FileBrowserModalContent({
-  name,
-  value,
-  includeFiles = true,
-  onChange,
-  onModalClose,
-}: FileBrowserModalContentProps) {
+function FileBrowserModalContent(props: FileBrowserModalContentProps) {
+  const { name, value, includeFiles = true, onChange, onModalClose } = props;
+
+  const { isWindows, mode } = useSystemStatusData();
+
   const [currentPath, setCurrentPath] = useState(value);
   const scrollerRef = useRef(null);
   const previousValue = usePrevious(value);
-  const { isWindows, mode } = useSystemStatusData();
 
+  // Browsing is just moving `currentPath`: the row press, the path input and
+  // an incoming `value` all set it, and the query follows.
   const { isFetching, isFetched, error, data } = usePaths({
     path: currentPath,
     allowFoldersWithoutTrailingSlashes: true,
@@ -109,7 +108,7 @@ function FileBrowserModalContent({
           <Alert className={styles.mappedDrivesWarning} kind={kinds.WARNING}>
             <InlineMarkdown
               data={translate('MappedNetworkDrivesWindowsService', {
-                url: 'https://wiki.servarr.com/sonarr/faq#why-cant-sonarr-see-my-files-on-a-remote-server',
+                url: 'https://wiki.servarr.com/whisparr/faq#why-cant-whisparr-see-my-files-on-a-remote-server',
               })}
             />
           </Alert>
@@ -133,7 +132,11 @@ function FileBrowserModalContent({
           className={styles.scroller}
           scrollDirection="both"
         >
-          {error ? <div>{translate('ErrorLoadingContents')}</div> : null}
+          {error ? (
+            <Alert kind={kinds.DANGER}>
+              {translate('ErrorLoadingContents')}
+            </Alert>
+          ) : null}
 
           {isFetched && !error ? (
             <Table horizontalScroll={false} columns={columns}>

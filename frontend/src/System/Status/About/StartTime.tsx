@@ -1,7 +1,6 @@
 import moment from 'moment';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSelector } from 'react-redux';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import formatTimeSpan from 'Utilities/Date/formatTimeSpan';
 
@@ -11,9 +10,7 @@ interface StartTimeProps {
 
 function StartTime(props: StartTimeProps) {
   const { startTime } = props;
-  const { timeFormat, longDateFormat } = useSelector(
-    createUISettingsSelector()
-  );
+  const { timeFormat, longDateFormat, timeZone } = useUiSettingsValues();
   const [time, setTime] = useState(Date.now());
 
   const { formattedStartTime, uptime } = useMemo(() => {
@@ -25,10 +22,11 @@ function StartTime(props: StartTimeProps) {
         timeFormat,
         {
           includeSeconds: true,
+          timeZone,
         }
       ),
     };
-  }, [startTime, time, longDateFormat, timeFormat]);
+  }, [startTime, time, longDateFormat, timeFormat, timeZone]);
 
   useEffect(() => {
     const interval = setInterval(() => setTime(Date.now()), 1000);

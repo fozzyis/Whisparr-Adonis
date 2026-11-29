@@ -1,23 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import { queryClient } from 'App/queryClient';
-import AppState from 'App/State/AppState';
 import * as commandNames from 'Commands/commandNames';
-import useApiMutation from 'Helpers/Hooks/useApiMutation';
+import { useExecuteCommand } from 'Commands/useCommands';
 import useApiQuery from 'Helpers/Hooks/useApiQuery';
 import Movie from 'Movie/Movie';
 import Performer from 'Performer/Performer';
-import { executeCommand } from 'Store/Actions/commandActions';
-import { fetchGeneralSettings } from 'Store/Actions/Settings/general';
+import { useTogglePerformerMonitored } from 'Performer/usePerformer';
 
 const PATH = 'performer';
 
 export const usePerformerDetails = (foreignId: string) => {
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [isManualRefresh, setIsManualRefresh] = useState(false);
-  const prevPerformerRef = useRef<Performer | undefined>();
+  const prevPerformerRef = useRef<Performer | undefined>(undefined);
 
-  // 1. Lookup performer by foreignId using useQuery
   const {
     data: performer,
     error: performerDetailsError,
@@ -34,48 +30,26 @@ export const usePerformerDetails = (foreignId: string) => {
 
   const performerId = performer?.id;
 
-  // Mutation for toggling monitored state
-  const monitorToggleMutation = useApiMutation<Performer, Performer>({
-    method: 'PUT',
-    path: performerId ? `/${PATH}/${performerId}` : '',
-    mutationOptions: {
-      onSuccess: (data) => {
-        if (data?.id) {
-          /* invalidate primary ID-based cache */
-          queryClient.invalidateQueries({
-            queryKey: [`/${PATH}/${data.id}`],
-          });
-        }
-        if (data?.foreignId) {
-          /* Invalidate foreignId-based cache */
-          queryClient.invalidateQueries({
-            queryKey: [`/${PATH}/${data.foreignId}`],
-          });
-        }
-      },
-    },
-  });
+  const monitorToggleMutation = useTogglePerformerMonitored();
 
+  // TODO: Move to useApiQuery
   function onRefreshPress() {
     if (!performerId) return;
     setIsManualRefresh(true);
-    dispatch(
-      executeCommand({
-        name: commandNames.REFRESH_PERFORMER,
-        performerIds: [performerId],
-      })
-    );
+    executeCommand({
+      name: commandNames.REFRESH_PERFORMER,
+      performerIds: [performerId],
+    });
   }
 
+  // TODO: Move to useApiQuery
   function onYearRefreshPress(ids: number[]) {
     if (!performerId) return;
     setIsManualRefresh(true);
-    dispatch(
-      executeCommand({
-        name: commandNames.REFRESH_MOVIE,
-        movieIds: ids,
-      })
-    );
+    executeCommand({
+      name: commandNames.REFRESH_MOVIE,
+      movieIds: ids,
+    });
   }
 
   // When performer data changes, clear manual refresh
@@ -87,17 +61,17 @@ export const usePerformerDetails = (foreignId: string) => {
     ) {
       setIsManualRefresh(false);
     }
+
     prevPerformerRef.current = performer;
   }, [performer, isManualRefresh]);
 
+  // TODO: Move to useApiQuery
   function onSearchPress() {
     if (!performerId) return;
-    dispatch(
-      executeCommand({
-        name: commandNames.PERFORMER_SEARCH,
-        performerIds: [performerId],
-      })
-    );
+    executeCommand({
+      name: commandNames.PERFORMER_SEARCH,
+      performerIds: [performerId],
+    });
   }
 
   function onMonitorTogglePress(args: {
@@ -106,24 +80,23 @@ export const usePerformerDetails = (foreignId: string) => {
   }) {
     if (!performer || !performerId)
       throw new Error('Performer data not loaded');
-    // Clone the performer object and update monitored fields
-    const updatedPerformer = {
-      ...performer,
+    monitorToggleMutation.mutate({
+      performerId,
+      foreignId: performer.foreignId,
       monitored: args.monitored,
       moviesMonitored: args.moviesMonitored,
-    };
-    monitorToggleMutation.mutate(updatedPerformer);
+    });
   }
 
+  // TODO: Move to useApiQuery
   function searchMoviesByIds(movieIds: number[]) {
     if (!movieIds || movieIds.length === 0) return;
+
     for (const id of movieIds) {
-      dispatch(
-        executeCommand({
-          name: commandNames.MOVIE_SEARCH,
-          movieIds: [id],
-        })
-      );
+      executeCommand({
+        name: commandNames.MOVIE_SEARCH,
+        movieIds: [id],
+      });
     }
   }
 
@@ -135,10 +108,7 @@ export const usePerformerDetails = (foreignId: string) => {
       monitorToggleMutation.isPending ||
       isManualRefresh,
     isManualRefresh,
-    performerDetailsError:
-      performerDetailsError ||
-      performerDetailsError ||
-      monitorToggleMutation.error,
+    performerDetailsError: performerDetailsError || monitorToggleMutation.error,
     onRefreshPress,
     onYearRefreshPress,
     onSearchPress,
@@ -147,32 +117,8 @@ export const usePerformerDetails = (foreignId: string) => {
   };
 };
 
-// Used to fetch general.whisparrMovieMetadataSource setting
-export function useGeneralSettings() {
-  const dispatch = useDispatch();
-
-  useEffect(() => {
-    dispatch(fetchGeneralSettings());
-  }, [dispatch]);
-
-  return useSelector((state: AppState) => state.settings.general.item);
-}
-
 export function usePerformerDetailsMovies(performerForeignId: string) {
   return useApiQuery<Movie[]>({
     path: `/${PATH}/${performerForeignId}/works`,
-  });
-}
-
-export function usePerformerScenesColumns() {
-  return useSelector((state: AppState) => {
-    // AppState isn't fully converted to TypeScript yet
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const performerScenes = (state as any).performerScenes;
-    return {
-      columns: performerScenes?.columns ?? [],
-      sortKey: performerScenes?.sortKey ?? 'releaseDate',
-      sortDirection: performerScenes?.sortDirection ?? 'DESC',
-    };
   });
 }

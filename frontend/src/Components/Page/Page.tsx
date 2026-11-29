@@ -1,40 +1,39 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { saveDimensions, useAppDimension, useAppValues } from 'App/appStore';
 import AppUpdatedModal from 'App/AppUpdatedModal';
 import ColorImpairedContext from 'App/ColorImpairedContext';
 import ConnectionLostModal from 'App/ConnectionLostModal';
-import AppState from 'App/State/AppState';
-import SignalRConnector from 'Components/SignalRConnector';
+import SignalRListener from 'Components/SignalRListener';
 import AuthenticationRequiredModal from 'FirstRun/AuthenticationRequiredModal';
 import useAppPage from 'Helpers/Hooks/useAppPage';
-import { saveDimensions } from 'Store/Actions/appActions';
-import createDimensionsSelector from 'Store/Selectors/createDimensionsSelector';
-import createSystemStatusSelector from 'Store/Selectors/createSystemStatusSelector';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
+import { useSystemStatusData } from 'System/Status/useSystemStatus';
 import ErrorPage from './ErrorPage';
 import PageHeader from './Header/PageHeader';
 import LoadingPage from './LoadingPage';
 import PageSidebar from './Sidebar/PageSidebar';
-import styles from './Page.css';
+import styles from './Page.module.css';
 
 interface PageProps {
   children: React.ReactNode;
 }
 
-function Page({ children }: PageProps) {
-  const dispatch = useDispatch();
+function Page({ children }: Readonly<PageProps>) {
   const { hasError, errors, isPopulated, isLocalStorageSupported } =
     useAppPage();
   const [isUpdatedModalOpen, setIsUpdatedModalOpen] = useState(false);
   const [isConnectionLostModalOpen, setIsConnectionLostModalOpen] =
     useState(false);
 
-  const { enableColorImpairedMode } = useSelector(createUISettingsSelector());
-  const { isSmallScreen } = useSelector(createDimensionsSelector());
-  const { authentication } = useSelector(createSystemStatusSelector());
+  const { enableColorImpairedMode } = useUiSettingsValues();
+  const isSmallScreen = useAppDimension('isSmallScreen');
+  const { authentication } = useSystemStatusData();
   const authenticationEnabled = authentication !== 'none';
-  const { isSidebarVisible, isUpdated, isDisconnected, version } = useSelector(
-    (state: AppState) => state.app
+  const { isSidebarVisible, isUpdated, isDisconnected, version } = useAppValues(
+    'isSidebarVisible',
+    'isUpdated',
+    'isDisconnected',
+    'version'
   );
 
   const handleUpdatedModalClose = useCallback(() => {
@@ -42,13 +41,11 @@ function Page({ children }: PageProps) {
   }, []);
 
   const handleResize = useCallback(() => {
-    dispatch(
-      saveDimensions({
-        width: window.innerWidth,
-        height: window.innerHeight,
-      })
-    );
-  }, [dispatch]);
+    saveDimensions({
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
+  }, []);
 
   useEffect(() => {
     window.addEventListener('resize', handleResize);
@@ -87,7 +84,7 @@ function Page({ children }: PageProps) {
   return (
     <ColorImpairedContext.Provider value={enableColorImpairedMode}>
       <div className={styles.page}>
-        <SignalRConnector />
+        <SignalRListener />
 
         <PageHeader isSmallScreen={isSmallScreen} />
 

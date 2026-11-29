@@ -94,11 +94,11 @@ YarnInstall()
     ProgressEnd 'yarn install'
 }
 
-RunWebpack()
+run_vite()
 {
-    ProgressStart 'Running webpack'
-    yarn run build --env production
-    ProgressEnd 'Running webpack'
+    ProgressStart 'Running Vite'
+    yarn run build
+    ProgressEnd 'Running Vite'
 }
 
 PackageFiles()
@@ -254,7 +254,8 @@ InstallInno()
     ProgressStart "Installing portable Inno Setup"
 
     rm -rf _inno
-    curl -s --output innosetup.exe "https://files.jrsoftware.org/is/6/innosetup-${INNOVERSION:-6.2.2}.exe"
+    local innoVersion="${INNOVERSION:-6.2.2}"
+    curl --proto "=https" --tlsv1.2 -s -L --output innosetup.exe "https://github.com/jrsoftware/issrc/releases/download/is-${innoVersion//./_}/innosetup-${innoVersion}.exe"
     mkdir _inno
     ./innosetup.exe //portable=1 //silent //currentuser //dir=.\\_inno
     rm innosetup.exe
@@ -403,7 +404,7 @@ fi
 
 if [ "$FRONTEND" = "YES" ];
 then
-    RunWebpack
+    run_vite
 fi
 
 if [ "$PACKAGES" = "YES" ];

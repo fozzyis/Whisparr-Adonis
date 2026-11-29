@@ -10,19 +10,32 @@ import getQueryString, { QueryParams } from 'Utilities/Fetch/getQueryString';
 export interface QueryOptions<T> extends FetchJsonOptions<unknown> {
   queryParams?: QueryParams;
   queryOptions?:
-    | Omit<UndefinedInitialDataOptions<T, ApiError>, 'queryKey' | 'queryFn'>
+    | Omit<
+        UndefinedInitialDataOptions<Readonly<T>, ApiError>,
+        'queryKey' | 'queryFn'
+      >
     | undefined;
 }
 
 const useApiQuery = <T>(options: QueryOptions<T>) => {
   const { queryKey, requestOptions } = useMemo(() => {
-    const { path: path, queryOptions, queryParams, ...otherOptions } = options;
+    const { path, queryOptions, queryParams, body, ...otherOptions } = options;
+
+    // Include body in cache key if present (for POSTs)
+    const cacheKey = [path];
+
+    // Include query params for GET requests in cache key
+    if (queryParams) cacheKey.push(JSON.stringify(queryParams));
+
+    // Include body in cache key if present (for POSTs)
+    if (body) cacheKey.push(JSON.stringify(body));
 
     return {
-      queryKey: queryParams ? [path, queryParams] : [path],
+      queryKey: cacheKey,
       requestOptions: {
         ...otherOptions,
         path: getQueryPath(path) + getQueryString(queryParams),
+        body, // pass body through for POST
         headers: {
           ...options.headers,
           'X-Api-Key': window.Whisparr.apiKey,
@@ -36,10 +49,11 @@ const useApiQuery = <T>(options: QueryOptions<T>) => {
     queryKey,
     ...useQuery({
       staleTime: 5 * 60 * 1000,
+      placeholderData: (prev) => prev,
       ...options.queryOptions,
       queryKey,
       queryFn: async ({ signal }) =>
-        fetchJson<T, unknown>({ ...requestOptions, signal }),
+        fetchJson<Readonly<T>, unknown>({ ...requestOptions, signal }),
     }),
   };
 };

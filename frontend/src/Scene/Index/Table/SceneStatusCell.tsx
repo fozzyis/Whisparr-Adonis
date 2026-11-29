@@ -1,13 +1,11 @@
-import React, { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
+import React from 'react';
 import Icon from 'Components/Icon';
-import MonitorToggleButton from 'Components/MonitorToggleButton';
+import StatusIndicator from 'Components/StatusIndicator';
 import VirtualTableRowCell from 'Components/Table/Cells/TableRowCell';
 import { icons } from 'Helpers/Props';
 import { getSceneStatusDetails } from 'Scene/SceneStatus';
-import { toggleMovieMonitored } from 'Store/Actions/movieActions';
 import translate from 'Utilities/String/translate';
-import styles from './SceneStatusCell.css';
+import styles from './SceneStatusCell.module.css';
 
 interface SceneStatusCellProps {
   className: string;
@@ -33,34 +31,23 @@ function SceneStatusCell(props: SceneStatusCellProps) {
 
   const statusDetails = getSceneStatusDetails(status);
 
-  const dispatch = useDispatch();
-
-  const onMonitoredPress = useCallback(() => {
-    dispatch(toggleMovieMonitored({ movieId, monitored: !monitored }));
-  }, [movieId, monitored, dispatch]);
-
   return (
     <Component className={className} {...otherProps}>
-      {isSelectMode ? (
-        <MonitorToggleButton
-          className={styles.statusIcon}
-          monitored={monitored}
-          isSaving={isSaving}
-          onPress={onMonitoredPress}
-        />
-      ) : (
-        <Icon
-          className={styles.statusIcon}
-          name={monitored ? icons.MONITORED : icons.UNMONITORED}
-          title={monitored ? translate('Monitored') : translate('Unmonitored')}
-        />
-      )}
-
-      <Icon
+      <StatusIndicator
         className={styles.statusIcon}
-        name={statusDetails.icon}
+        label={monitored ? translate('Monitored') : translate('Unmonitored')}
+        title={monitored ? translate('Monitored') : translate('Unmonitored')}
+      >
+        <Icon name={monitored ? icons.SCENE : icons.SCENEUNMONITOR} />
+      </StatusIndicator>
+
+      <StatusIndicator
+        className={styles.statusIcon}
+        label={statusDetails.message}
         title={`${statusDetails.title}: ${statusDetails.message}`}
-      />
+      >
+        <Icon name={statusDetails.icon} />
+      </StatusIndicator>
     </Component>
   );
 }

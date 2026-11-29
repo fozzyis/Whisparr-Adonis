@@ -1,20 +1,16 @@
 import moment from 'moment';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useCommand, useExecuteCommand } from 'Commands/useCommands';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
 import TableRowCell from 'Components/Table/Cells/TableRowCell';
 import TableRow from 'Components/Table/TableRow';
-import usePrevious from 'Helpers/Hooks/usePrevious';
 import { icons } from 'Helpers/Props';
-import { executeCommand } from 'Store/Actions/commandActions';
-import { fetchTask } from 'Store/Actions/systemActions';
-import createCommandSelector from 'Store/Selectors/createCommandSelector';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import { isCommandExecuting } from 'Utilities/Command';
 import formatDate from 'Utilities/Date/formatDate';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import formatTimeSpan from 'Utilities/Date/formatTimeSpan';
-import styles from './ScheduledTaskRow.css';
+import styles from './ScheduledTaskRow.module.css';
 
 interface ScheduledTaskRowProps {
   id: number;
@@ -27,9 +23,8 @@ interface ScheduledTaskRowProps {
   nextExecution: string;
 }
 
-function ScheduledTaskRow(props: ScheduledTaskRowProps) {
+function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
   const {
-    id,
     taskName,
     name,
     interval,
@@ -39,17 +34,21 @@ function ScheduledTaskRow(props: ScheduledTaskRowProps) {
     nextExecution,
   } = props;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
 
-  const { showRelativeDates, longDateFormat, shortDateFormat, timeFormat } =
-    useSelector(createUISettingsSelector());
-  const command = useSelector(createCommandSelector(taskName));
+  const {
+    showRelativeDates,
+    longDateFormat,
+    shortDateFormat,
+    timeFormat,
+    timeZone,
+  } = useUiSettingsValues();
+  const command = useCommand(taskName);
 
   const [time, setTime] = useState(Date.now());
 
   const isQueued = !!(command && command.status === 'queued');
   const isExecuting = isCommandExecuting(command);
-  const wasExecuting = usePrevious(isExecuting);
   const isDisabled = interval === 0;
   const executeNow = !isDisabled && moment().isAfter(nextExecution);
   const hasNextExecutionTime = !isDisabled && !executeNow;
@@ -59,7 +58,7 @@ function ScheduledTaskRow(props: ScheduledTaskRowProps) {
     return moment
       .duration(interval, 'minutes')
       .humanize()
-      .replace(/an?(?=\s)/, '1');
+      .replace(/^an?(?=\s)/, '1');
   }, [interval]);
 
   const { lastExecutionTime, nextExecutionTime } = useMemo(() => {
@@ -88,23 +87,14 @@ function ScheduledTaskRow(props: ScheduledTaskRowProps) {
   ]);
 
   const handleExecutePress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: taskName,
-      })
-    );
-  }, [taskName, dispatch]);
-
-  useEffect(() => {
-    if (!isExecuting && wasExecuting) {
-      setTimeout(() => {
-        dispatch(fetchTask({ id }));
-      }, 1000);
-    }
-  }, [id, isExecuting, wasExecuting, dispatch]);
+    executeCommand({
+      name: taskName,
+    });
+  }, [taskName, executeCommand]);
 
   useEffect(() => {
     const interval = setInterval(() => setTime(Date.now()), 1000);
+
     return () => {
       clearInterval(interval);
     };
@@ -119,7 +109,9 @@ function ScheduledTaskRow(props: ScheduledTaskRowProps) {
 
       <TableRowCell
         className={styles.lastExecution}
-        title={formatDateTime(lastExecution, longDateFormat, timeFormat)}
+        title={formatDateTime(lastExecution, longDateFormat, timeFormat, {
+          timeZone,
+        })}
       >
         {lastExecutionTime}
       </TableRowCell>
@@ -149,6 +141,7 @@ function ScheduledTaskRow(props: ScheduledTaskRowProps) {
           className={styles.nextExecution}
           title={formatDateTime(nextExecution, longDateFormat, timeFormat, {
             includeSeconds: true,
+            timeZone,
           })}
         >
           {nextExecutionTime}

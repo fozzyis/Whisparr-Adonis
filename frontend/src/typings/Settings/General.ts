@@ -1,9 +1,5 @@
 export type UpdateMechanism =
-  | 'builtIn'
-  | 'script'
-  | 'external'
-  | 'apt'
-  | 'docker';
+  'builtIn' | 'script' | 'external' | 'apt' | 'docker';
 
 export default interface General {
   bindAddress: string;
@@ -13,17 +9,20 @@ export default interface General {
   launchBrowser: boolean;
   authenticationMethod: string;
   authenticationRequired: string;
+  allowedHosts: string;
   analyticsEnabled: boolean;
   username: string;
   password: string;
   passwordConfirmation: string;
   logLevel: string;
+  logSizeLimit: number;
   consoleLogLevel: string;
   branch: string;
   apiKey: string;
   sslCertPath: string;
   sslCertPassword: string;
   urlBase: string;
+  trustedNetworks: string;
   instanceName: string;
   applicationUrl: string;
   updateAutomatically: boolean;
@@ -41,6 +40,23 @@ export default interface General {
   backupFolder: string;
   backupInterval: number;
   backupRetention: number;
+  trustCgnatIpAddresses: boolean;
   id: number;
+  whisparrAlwaysExcludeCollectionsTag: string;
+  whisparrAlwaysExcludePerformersTag: string;
+  whisparrAlwaysExcludePerformersAfterTag: string;
+  whisparrAlwaysExcludeStudiosTag: string;
+  whisparrAlwaysExcludeStudiosAfterTag: string;
+  whisparrAlwaysExcludeTagsTag: string;
+  whisparrAutoMatchOnDate: boolean;
+  whisparrCacheExclusionAPI: boolean;
+  whisparrCacheMovieAPI: boolean;
+  whisparrCachePerformerAPI: boolean;
+  whisparrCacheStudioAPI: boolean;
+  whisparrCorruptFileDetection: boolean;
+  whisparrFuzzyTitleMatchingThreshold: number;
+  whisparrMonitorNewItems: boolean;
   whisparrMovieMetadataSource: string;
+  whisparrValidateRuntime: boolean;
+  whisparrValidateRuntimeLimit: number;
 }

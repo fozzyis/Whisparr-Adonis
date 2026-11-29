@@ -3,10 +3,9 @@
       "target": "esnext",
       "allowJs": true,
       "checkJs": false,
-      "baseUrl": "src",
       "jsx": "react",
       "module": "esnext",
-      "moduleResolution": "node",
+      "moduleResolution": "bundler",
       "allowSyntheticDefaultImports": true,
       "forceConsistentCasingInFileNames": true,
       "noEmit": true,
@@ -20,16 +19,15 @@
       "typeRoots": ["node_modules/@types", "typings"],
       "paths": {
           "*": [
-              "*"
+              "./src/*"
           ]
       },
       "plugins": [{ "name": "typescript-plugin-css-modules" }]
   },
   "include": [
       "./src/**/*",
-      "./.eslintrc.js",
-      "./build/webpack.config.js",
-      "./typings/*.ts",
+      "./vite.config.mts",
+      "./typings/*.ts"
   ],
   "exclude": [
     "node_modules"

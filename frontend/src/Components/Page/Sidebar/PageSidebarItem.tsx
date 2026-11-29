@@ -2,7 +2,7 @@ import classNames from 'classnames';
 import React, { Children, useCallback } from 'react';
 import Icon, { IconName } from 'Components/Icon';
 import Link from 'Components/Link/Link';
-import styles from './PageSidebarItem.css';
+import styles from './PageSidebarItem.module.css';
 
 export interface PageSidebarItemProps {
   iconName?: IconName;
@@ -46,11 +46,12 @@ function PageSidebarItem({
           isActive && styles.isActiveLink
         )}
         to={to}
+        aria-current={isActive ? 'page' : undefined}
         onPress={handlePress}
       >
         {!!iconName && (
           <span className={styles.iconContainer}>
-            <Icon name={iconName} />
+            <Icon name={iconName} aria-hidden={true} />
           </span>
         )}
 

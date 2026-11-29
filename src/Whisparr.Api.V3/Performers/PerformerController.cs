@@ -9,6 +9,7 @@ using NLog;
 using NzbDrone.Common.Cache;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Datastore.Events;
 using NzbDrone.Core.ImportLists.ImportExclusions;
 using NzbDrone.Core.MediaCover;
@@ -17,9 +18,13 @@ using NzbDrone.Core.Movies;
 using NzbDrone.Core.Movies.Performers;
 using NzbDrone.Core.Movies.Performers.Events;
 using NzbDrone.Core.MovieStats;
+using NzbDrone.Core.Validation;
+using NzbDrone.Core.Validation.Paths;
 using NzbDrone.SignalR;
 using Whisparr.Api.V3.Movies;
+using Whisparr.Api.V3.Performers.Helpers;
 using Whisparr.Http;
+using Whisparr.Http.Extensions;
 using Whisparr.Http.REST;
 using Whisparr.Http.REST.Attributes;
 
@@ -27,8 +32,25 @@ namespace Whisparr.Api.V3.Performers
 {
     /// <summary>Controller for managing performers in Whisparr</summary>
     [V3ApiController]
-    public class PerformerController : RestControllerWithSignalR<PerformerResource, Performer>, IHandle<PerformerUpdatedEvent>
+    public class PerformerController : RestControllerWithSignalR<PerformerResource, Performer>, IHandle<PerformerUpdatedEvent>, IHandle<PerformersDeletedEvent>
     {
+        private static readonly HashSet<string> _allowedPerformerSortKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "age",
+                "careerStart",
+                "careerEnd",
+                "country",
+                "status",
+                "sortName",
+                "gender",
+                "hairColor",
+                "ethnicity",
+                "qualityProfileId",
+                "rootFolderPath",
+                "totalMovieCount",
+                "totalSceneCount",
+                "sizeOnDisk"
+            };
         private readonly IPerformerService _performerService;
         private readonly IAddPerformerService _addPerformerService;
         private readonly IMapCoversToLocal _coverMapper;
@@ -48,6 +70,8 @@ namespace Whisparr.Api.V3.Performers
                                    IImportListExclusionService exclusionService,
                                    ICacheManager cacheManager,
                                    IConfigService configService,
+                                   QualityProfileExistsValidator<PerformerResource> qualityProfileExistsValidator,
+                                   RootFolderExistsValidator<PerformerResource> rootFolderExistsValidator,
                                    Logger logger,
                                    IBroadcastSignalRMessage signalRBroadcaster)
         : base(signalRBroadcaster)
@@ -62,6 +86,15 @@ namespace Whisparr.Api.V3.Performers
             _useCache = _configService.WhisparrCachePerformerAPI;
             _performerResourceCache = cacheManager.GetCache<PerformerResource>(typeof(PerformerResource), "performerResources");
             _logger = logger;
+
+            SharedValidator.RuleFor(s => s.QualityProfileId).Cascade(CascadeMode.Stop)
+                .ValidId()
+                .SetValidator(qualityProfileExistsValidator);
+
+            SharedValidator.RuleFor(s => s.RootFolderPath).Cascade(CascadeMode.Stop)
+                .IsValidPath()
+                .SetValidator(rootFolderExistsValidator)
+                .When(s => s.RootFolderPath.IsNotNullOrWhiteSpace());
 
             if (configService.WhisparrMovieMetadataSource == MovieMetadataType.TMDB)
             {
@@ -78,24 +111,6 @@ namespace Whisparr.Api.V3.Performers
             }
         }
 
-        protected PerformerResource MapToResource(Performer performer)
-        {
-            if (performer == null)
-            {
-                return null;
-            }
-
-            var resource = performer.ToResource();
-            MapCoversToLocal(performer);
-
-            if (_useCache)
-            {
-                _performerResourceCache.Set(resource.Id.ToString(), resource);
-            }
-
-            return resource;
-        }
-
         /// <summary>Retrieves a performer by their Whisparr (local)internal ID</summary>
         /// <param name="id">The internal ID of the performer</param>
         /// <returns>Performer details with associated movies and local cover URLs</returns>
@@ -105,31 +120,73 @@ namespace Whisparr.Api.V3.Performers
         [Produces("application/json")]
         protected override PerformerResource GetResourceById(int id)
         {
-            var resource = MapToResource(_performerService.GetById(id));
+            var resource = _performerService.GetById(id).ToResource();
 
-            FetchAndLinkMovies(resource);
+            _coverMapper.ConvertToLocalPerformerUrls(resource.Id, resource.Images, resource.Added);
 
             return resource;
         }
 
+        // Hidden from Swagger: this and GetPerformerByForeignId's GET {id} are one path, and
+        // only one GET can sit there. The int constraint still routes integers here at runtime.
+        [ApiExplorerSettings(IgnoreApi = true)]
+        public override ActionResult<PerformerResource> GetResourceByIdWithErrorHandler(int id)
+            => base.GetResourceByIdWithErrorHandler(id);
+
         /// <summary>Retrieves a single performer by their external foreign ID (e.g., from StashDb)</summary>
         /// <returns>Performer details with associated movies and local cover URLs</returns>
+        /// <remarks>A numeric value is routed to the internal ID lookup instead.</remarks>
         /// <response code="200">Performer found and returned</response>
         /// <response code="404">Performer with the specified foreign ID not found</response>
-        [HttpGet("{performerForeignId}")]
+        [HttpGet("{id}")]
         [Produces("application/json")]
-        public ActionResult<PerformerResource> GetPerformerByForeignId(string performerForeignId)
+        public ActionResult<PerformerResource> GetPerformerByForeignId(string id)
         {
-            var performerResource = GetCachedPerformerResource(performerForeignId);
-            if (performerResource == null || performerResource.ForeignId != performerForeignId)
+            var performerResource = GetCachedPerformerResource(id);
+            if (performerResource == null || performerResource.ForeignId != id)
             {
                 return NotFound();
             }
 
-            // TODO: Consider caching movies in MovieService to avoid repeated DB hits
-            var performerMovies = _moviesService.GetByPerformerForeignId(performerForeignId);
-            LinkPerformerStatistics(performerResource, performerMovies);
             return performerResource;
+        }
+
+        /// <summary>Retrieves the name and aliases of the visible performers among the given foreign IDs</summary>
+        /// <returns>A map of foreign ID to the names a visible performer may be credited under</returns>
+        /// <remarks>Lets name-only performer lists mark hidden performers without loading each one. Hidden and unknown foreign IDs are left out.</remarks>
+        /// <response code="200">Names returned, or an empty object</response>
+        [HttpPost("visible")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public ActionResult<Dictionary<string, List<string>>> GetVisiblePerformerNames([FromBody] List<string> performerForeignIds)
+        {
+            return _performerService.VisiblePerformerNames(performerForeignIds ?? new List<string>())
+                .Where(p => p.ForeignId.IsNotNullOrWhiteSpace())
+                .GroupBy(p => p.ForeignId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.SelectMany(p => (p.Aliases ?? new List<string>()).Prepend(p.Name))
+                          .Where(n => n.IsNotNullOrWhiteSpace())
+                          .Distinct()
+                          .ToList());
+        }
+
+        /// <summary>Retrieves a list of performers by their external foreign ID (e.g., from StashDb)</summary>
+        /// <returns>Performer details</returns>
+        /// <remarks>If a foreign Id does not exist in Whisparr, it does not query StashDB on demand</remarks>
+        /// <response code="200">Performers found and returned, or an empty array</response>
+        [HttpPost("list")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public ActionResult<PerformerResource> GetPerformerByForeignIds([FromBody] List<string> performerForeignIds)
+        {
+            var performerResources = GetCachedPerformerResources(performerForeignIds);
+            if (performerResources == null || !performerResources.Any())
+            {
+                return Ok(new List<PerformerResource>());
+            }
+
+            return Ok(performerResources);
         }
 
         /// <summary>Retrieves all movies associated with a performer by their external foreign ID (e.g., from StashDb)</summary>
@@ -151,7 +208,23 @@ namespace Whisparr.Api.V3.Performers
                 .Where(r => r != null)
                 .ToList();
 
-            LinkMovieStatistics(movieResources);
+            var movieIds = movieResources.Select(r => r.Id).ToList();
+            var movieStats = _movieStatisticsService.MovieStatistics(movieIds);
+            foreach (var resource in movieResources)
+            {
+                var stats = movieStats.FirstOrDefault(s => s.MovieId == resource.Id);
+                if (stats != null)
+                {
+                    resource.SizeOnDisk = stats.SizeOnDisk;
+                    resource.HasFile = stats.SizeOnDisk > 0;
+                }
+            }
+
+            foreach (var movieResource in movieResources)
+            {
+                _coverMapper.ConvertToLocalUrls(movieResource.Id, movieResource.Images);
+            }
+
             return movieResources;
         }
 
@@ -175,10 +248,10 @@ namespace Whisparr.Api.V3.Performers
                 performerResources = _performerService.GetAllPerformers().ToResource();
             }
 
-            var coverFileInfos = _coverMapper.GetPerformerCoverFileInfos();
-
-            _coverMapper.ConvertToLocalPerformerUrls(performerResources.Select(x => Tuple.Create(x.Id, x.Images.AsEnumerable())), coverFileInfos);
-            LinkMovies(performerResources);
+            foreach (var performerResource in performerResources)
+            {
+                _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+            }
 
             return performerResources;
         }
@@ -213,10 +286,7 @@ namespace Whisparr.Api.V3.Performers
 
             var updatedPerformer = _performerService.Update(resource.ToModel(performer));
             _performerResourceCache.Remove(updatedPerformer.ForeignId);
-            var performerResource = MapToResource(updatedPerformer);
-
-            // Added to allow for React-Query cache updates
-            FetchAndLinkMovies(performerResource);
+            var performerResource = updatedPerformer.ToResource();
 
             return Accepted(performerResource);
         }
@@ -255,107 +325,109 @@ namespace Whisparr.Api.V3.Performers
             _performerService.RemovePerformer(performer);
         }
 
-        private void MapCoversToLocal(Performer performer)
-        {
-            if (performer == null || !performer.Images.Any())
-            {
-                return;
-            }
-
-            _coverMapper.ConvertToLocalPerformerUrls(performer.Id, performer.Images);
-        }
-
-        /// <summary>Handles performer updated events to update the performer cache and broadcast changes via SignalR</summary>
+        /// <summary>Handles performer updated events to broadcast changes via SignalR</summary>
         [NonAction]
         public void Handle(PerformerUpdatedEvent message)
         {
             var resource = MapToResource(message.Performer);
 
+            // PerformerService fills the counts in on its own IHandle for this event, but
+            // neither handler is ordered, so it may not have run yet. Link the movies here
+            // so the broadcast never zeroes the counts out in the client's cache.
             FetchAndLinkMovies(resource);
-            _performerResourceCache.Remove(resource.ForeignId);
+
             BroadcastResourceChange(ModelAction.Updated, resource);
         }
 
-        private void FetchAndLinkMovies(PerformerResource resource)
+        [NonAction]
+        public void Handle(PerformersDeletedEvent message)
         {
-            LinkMovies(resource, _moviesService.GetByPerformerForeignId(resource.ForeignId));
-        }
-
-        private void LinkMovies(List<PerformerResource> resources)
-        {
-            foreach (var performer in resources)
+            if (message?.Performers == null || !message.Performers.Any())
             {
-                FetchAndLinkMovies(performer);
+                return;
             }
-        }
 
-        private void LinkMovieStatistics(List<MovieResource> movies)
-        {
-            var ids = movies.Map(x => x.Id).ToList();
-            var movieStats = _movieStatisticsService.MovieStatistics(ids);
+            message.Performers
+                .Where(p => !string.IsNullOrWhiteSpace(p.ForeignId))
+                .ToList()
+                .ForEach(p => _performerResourceCache.Remove(p.ForeignId));
 
-            foreach (var movie in movies)
-            {
-                var stats = movieStats.FirstOrDefault(x => x.MovieId == movie.Id);
-                if (stats != null)
+            BroadcastResourceChangeBatch(
+                ModelAction.Deleted,
+                message.Performers.Select(performer => new PerformerResource
                 {
-                    movie.MovieFileCount = stats.MovieFileCount;
-                    movie.SizeOnDisk = stats.SizeOnDisk;
-                    movie.HasFile = stats.MovieFileCount > 0;
-                }
-            }
-        }
-
-        private void LinkPerformerStatistics(PerformerResource resource, List<Movie> movies)
-        {
-            var ids = movies.Map(x => x.Id).ToList();
-            var movieStats = _movieStatisticsService.MovieStatistics(ids);
-            resource.SizeOnDisk = movieStats.Sum(x => x.SizeOnDisk);
-            resource.TotalMovieCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Movie);
-            resource.TotalSceneCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Scene);
-            resource.MovieCount = movieStats.Count(x => x.MovieFileCount > 0 && movies.First(m => m.Id == x.MovieId).MovieMetadata.Value.ItemType == ItemType.Movie);
-            resource.SceneCount = movieStats.Count(x => x.MovieFileCount > 0 && movies.First(m => m.Id == x.MovieId).MovieMetadata.Value.ItemType == ItemType.Scene);
-            resource.HasMovies = resource.MovieCount > 0;
-            resource.HasScenes = resource.SceneCount > 0;
-        }
-
-        private void LinkMovies(PerformerResource resource, List<Movie> movies)
-        {
-            var scenes = movies.Where(x => x.MovieMetadata.Value.ItemType == ItemType.Scene);
-            resource.HasScenes = scenes.Any();
-            resource.HasMovies = movies.Any(x => x.MovieMetadata.Value.ItemType == ItemType.Movie);
-
-            resource.Studios = movies
-                .GroupBy(x => new { x.MovieMetadata.Value.StudioForeignId, x.MovieMetadata.Value.StudioTitle })
-                .Select(g => new PerformerStudioResource
-                {
-                    ForeignId = g.Key.StudioForeignId,
-                    Title = g.Key.StudioTitle,
-                    Movies = g.Select(m => MovieResourceMapper.ToResource(m, 0))
-                        .Where(r => r != null)
-                        .ToList()
-                })
-                .OrderBy(x => x.Title)
-                .ToList();
-            resource.MovieCount = movies.Count(x => x.HasFile && x.MovieMetadata.Value.ItemType == ItemType.Movie);
-            resource.TotalMovieCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Movie);
-            resource.SceneCount = movies.Count(x => x.HasFile && x.MovieMetadata.Value.ItemType == ItemType.Scene);
-            resource.TotalSceneCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Scene);
-
-            var ids = movies.Map(x => x.Id).ToList();
-            var movieStats = _movieStatisticsService.MovieStatistics(ids);
-            resource.SizeOnDisk = movieStats.Sum(x => x.SizeOnDisk);
+                    Id = performer.Id,
+                    ForeignId = performer.ForeignId
+                }));
         }
 
         private PerformerResource GetCachedPerformerResource(string performerForeignId)
         {
             var performerResource = _performerResourceCache.Find(performerForeignId);
-            if (performerResource == null)
+            if (performerResource != null)
             {
-                performerResource = MapToResource(_performerService.FindByForeignId(performerForeignId));
+                return performerResource;
             }
 
+            var performer = _performerService.FindByForeignId(performerForeignId);
+            if (performer == null)
+            {
+                return null;
+            }
+
+            performerResource = performer.ToResource();
+            _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+            _performerResourceCache.Set(performerForeignId, performerResource);
+
             return performerResource;
+        }
+
+        private List<PerformerResource> GetCachedPerformerResources(List<string> performerForeignIds)
+        {
+            var performerResources = new List<PerformerResource>();
+            foreach (var id in performerForeignIds)
+            {
+                var performerResource = _performerResourceCache.Find(id);
+                if (performerResource == null)
+                {
+                    var performer = _performerService.FindByForeignId(id);
+                    if (performer == null)
+                    {
+                        continue;
+                    }
+
+                    performerResource = performer.ToResource();
+                    _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+                    _performerResourceCache.Set(id, performerResource);
+                }
+
+                performerResources.Add(performerResource);
+            }
+
+            return performerResources;
+        }
+
+        private void FetchAndLinkMovies(PerformerResource resource)
+        {
+            var movies = _moviesService.GetByPerformerForeignId(resource.ForeignId);
+            var movieStats = _movieStatisticsService.MovieStatistics(movies.Select(x => x.Id).ToList());
+
+            resource.MovieCount = movieStats
+                .Where(stat => movies.Any(m => m.Id == stat.MovieId && m.MovieMetadata.Value.ItemType == ItemType.Movie))
+                .Sum(stat => stat.MovieFileCount);
+            resource.SceneCount = movieStats
+                .Where(stat => movies.Any(m => m.Id == stat.MovieId && m.MovieMetadata.Value.ItemType == ItemType.Scene))
+                .Sum(stat => stat.MovieFileCount);
+            resource.TotalMovieCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Movie);
+            resource.TotalSceneCount = movies.Count(x => x.MovieMetadata.Value.ItemType == ItemType.Scene);
+            resource.SizeOnDisk = movieStats.Sum(x => x.SizeOnDisk);
+        }
+
+        private PerformerResource MapToResource(Performer performer)
+        {
+            var resource = performer.ToResource();
+            _coverMapper.ConvertToLocalPerformerUrls(resource.Id, resource.Images, resource.Added);
+            return resource;
         }
 
         private List<PerformerResource> GetPerformerResources()
@@ -433,9 +505,10 @@ namespace Whisparr.Api.V3.Performers
                             performerResources.AddIfNotNull(performer.ToResource());
                         }
 
-                        var coverFileInfos = _coverMapper.GetPerformerCoverFileInfos();
-
-                        _coverMapper.ConvertToLocalPerformerUrls(performerResources.Select(x => Tuple.Create(x.Id, x.Images.AsEnumerable())), coverFileInfos);
+                        foreach (var performerResource in performerResources)
+                        {
+                            _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+                        }
 
                         foreach (var performerResource in performerResources)
                         {
@@ -459,6 +532,91 @@ namespace Whisparr.Api.V3.Performers
             }
 
             return performerResources;
+        }
+
+        /// <summary>Retrieves a paged list of performers with advanced filtering options</summary>
+        /// <param name="request">Paging and filtering parameters</param>
+        /// <returns>Paged list of performers matching the specified criteria</returns>
+        [HttpPost("paged")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public ActionResult<PagingResource<PerformerResource>> GetPerformersPagedPost([FromBody] PerformerPagingRequestResource request)
+        {
+            if (request == null)
+            {
+                _logger.Error("Paged performer request is null. Check the request body and route.");
+                return BadRequest("Request body is null or invalid.");
+            }
+
+            var pagingResource = new PagingResource<PerformerResource>(request);
+            var pageSpec = pagingResource.MapToPagingSpec<PerformerResource, Performer>(
+                _allowedPerformerSortKeys,
+                "sortName",
+                SortDirection.Ascending);
+
+            var hasTagFilter = request.Filters != null && request.Filters.Any(f => f.Key?.ToLowerInvariant() == "tags" && f.Value != null);
+
+            // Dapper doesn't support filtering on arrays like [1,2,3] so we do it in memory.
+            if (hasTagFilter)
+            {
+                return GetPagedPerformersWithTags(request, pageSpec);
+            }
+            else
+            {
+                // Standard filtering without tags is optimized for performance
+                return GetPagedPerformersStandard(request, pageSpec);
+            }
+        }
+
+        private ActionResult<PagingResource<PerformerResource>> GetPagedPerformersStandard(PerformerPagingRequestResource request, PagingSpec<Performer> pageSpec)
+        {
+            Paging.ApplyPerformerFiltersToPagingSpec(request.Filters, pageSpec);
+
+            return pageSpec.ApplyToPage(_performerService.Paged, resource =>
+            {
+                var performerResource = resource.ToResource();
+                _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+                return performerResource;
+            });
+        }
+
+        private ActionResult<PagingResource<PerformerResource>> GetPagedPerformersWithTags(PerformerPagingRequestResource request, PagingSpec<Performer> pageSpec)
+        {
+            var allPerformers = _performerService.GetAllPerformers();
+            Paging.ApplyPerformerFiltersToPagingSpec(request.Filters, pageSpec);
+            var filteredPerformers = allPerformers.AsQueryable();
+            foreach (var expr in pageSpec.FilterExpressions)
+            {
+                filteredPerformers = filteredPerformers.Where(expr);
+            }
+
+            var sortKey = pageSpec.SortKey ?? "sortName";
+            var pageSize = pageSpec.PageSize > 0 && pageSpec.PageSize < 1000 ? pageSpec.PageSize : 10;
+            var sortDir = pageSpec.SortDirection;
+            filteredPerformers = sortDir == SortDirection.Descending
+                ? filteredPerformers.OrderByDescending(p => Sorting.GetSortValue(p, sortKey))
+                : filteredPerformers.OrderBy(p => Sorting.GetSortValue(p, sortKey));
+
+            var offset = ((pageSpec.Page > 0 ? pageSpec.Page : 1) - 1) * pageSize;
+            var totalCount = filteredPerformers.Count();
+            var page = filteredPerformers
+                .Skip(offset)
+                .Take(pageSize)
+                .ToList();
+
+            var resources = page.Select(p => p.ToResource()).ToList();
+
+            foreach (var performerResource in resources)
+            {
+                _coverMapper.ConvertToLocalPerformerUrls(performerResource.Id, performerResource.Images, performerResource.Added);
+            }
+
+            var result = new PagingResource<PerformerResource>(request)
+            {
+                Records = resources,
+                TotalRecords = totalCount
+            };
+            return Ok(result);
         }
     }
 }

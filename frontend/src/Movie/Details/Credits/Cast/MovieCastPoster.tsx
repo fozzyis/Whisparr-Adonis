@@ -1,35 +1,38 @@
 import classNames from 'classnames';
 import React, { useCallback, useState } from 'react';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
 import Link from 'Components/Link/Link';
 import MonitorToggleButton from 'Components/MonitorToggleButton';
 import MovieHeadshot from 'Movie/MovieHeadshot';
+import { useTogglePerformerMonitored } from 'Performer/usePerformer';
 import MovieCredit from 'typings/MovieCredit';
-import styles from '../MovieCreditPoster.css';
+import translate from 'Utilities/String/translate';
+import styles from '../MovieCreditPoster.module.css';
 
 interface Props {
   credit: MovieCredit;
   posterWidth: number;
   posterHeight: number;
-  safeForWorkMode: boolean;
-  onTogglePerformerMonitored: (args: {
-    monitored: boolean;
-    moviesMonitored: boolean;
-  }) => void;
 }
 
 function MovieCastPoster({
   credit,
   posterWidth,
   posterHeight,
-  safeForWorkMode,
-  onTogglePerformerMonitored,
-}: Props) {
+}: Readonly<Props>) {
+  const safeForWorkMode = useSafeForWorkMode();
+  const togglePerformerMonitored = useTogglePerformerMonitored();
+
   // Adapter for MonitorToggleButton signature
   const handleMonitorTogglePress = useCallback(
     (
       value: boolean | { monitored: boolean; moviesMonitored: boolean },
       _options: { shiftKey: boolean }
     ) => {
+      if (!credit.performerId || !credit.foreignId) {
+        return;
+      }
+
       const { monitored, moviesMonitored } =
         typeof value === 'object' &&
         value !== null &&
@@ -40,9 +43,20 @@ function MovieCastPoster({
               monitored: value as boolean,
               moviesMonitored: credit.moviesMonitored,
             };
-      onTogglePerformerMonitored({ monitored, moviesMonitored });
+
+      togglePerformerMonitored.mutate({
+        performerId: credit.performerId,
+        foreignId: credit.foreignId,
+        monitored,
+        moviesMonitored,
+      });
     },
-    [onTogglePerformerMonitored, credit.moviesMonitored]
+    [
+      credit.performerId,
+      credit.foreignId,
+      credit.moviesMonitored,
+      togglePerformerMonitored,
+    ]
   );
   const [hasPosterError, setHasPosterError] = useState(false);
   const {
@@ -54,6 +68,7 @@ function MovieCastPoster({
     monitored,
     canMovieMonitor,
     moviesMonitored,
+    performerHidden,
   } = credit;
 
   const onPosterLoad = useCallback(() => {
@@ -73,9 +88,14 @@ function MovieCastPoster({
   const contentStyle = { width: `${posterWidth}px` } as React.CSSProperties;
   const isPerformer = !!foreignId;
   const link = isPerformer ? `/performer/${foreignId}` : '';
-  const title = isPerformer
+  let title = isPerformer
     ? `${personName}`
     : 'Create a Link on StashDB to Link this Performer';
+
+  // Hidden performers have no artwork, so they always get the name overlay
+  if (performerHidden) {
+    title = `${personName} (${translate('Hidden')})`;
+  }
 
   return (
     <div className={styles.content} style={contentStyle}>
@@ -113,18 +133,33 @@ function MovieCastPoster({
               size={250}
               lazy={false}
               overflow={true}
+              title={title}
               onError={onPosterLoadError}
               onLoad={onPosterLoad}
             />
 
-            {hasPosterError && (
-              <div className={styles.overlayTitle}>{personName}</div>
+            {(hasPosterError || performerHidden) && (
+              <div
+                className={classNames(
+                  styles.overlayTitle,
+                  performerHidden && styles.hidden
+                )}
+              >
+                {personName}
+              </div>
             )}
           </Link>
         </div>
       </div>
 
-      <div className={classNames(styles.title, 'swiper-no-swiping')}>
+      <div
+        className={classNames(
+          styles.title,
+          performerHidden && styles.hidden,
+          'swiper-no-swiping'
+        )}
+        title={performerHidden ? title : undefined}
+      >
         {personName}
       </div>
       <div className={classNames(styles.title, 'swiper-no-swiping')}>

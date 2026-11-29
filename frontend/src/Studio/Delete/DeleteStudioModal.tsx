@@ -1,25 +1,23 @@
 import React from 'react';
 import Modal from 'Components/Modal/Modal';
 import { sizes } from 'Helpers/Props';
-import DeleteStudioModalContentConnector from './DeleteStudioModalContentConnector';
+import Studio from 'Studio/Studio';
+import DeleteStudioModalContent from './DeleteStudioModalContent';
 
 export interface DeleteStudioModalProps {
   isOpen: boolean;
+  studio: Studio;
   onModalClose: () => void;
-  [key: string]: unknown;
 }
 
 function DeleteStudioModal({
   isOpen,
+  studio,
   onModalClose,
-  ...otherProps
-}: DeleteStudioModalProps) {
+}: Readonly<DeleteStudioModalProps>) {
   return (
     <Modal isOpen={isOpen} size={sizes.MEDIUM} onModalClose={onModalClose}>
-      <DeleteStudioModalContentConnector
-        {...otherProps}
-        onModalClose={onModalClose}
-      />
+      <DeleteStudioModalContent studio={studio} onModalClose={onModalClose} />
     </Modal>
   );
 }

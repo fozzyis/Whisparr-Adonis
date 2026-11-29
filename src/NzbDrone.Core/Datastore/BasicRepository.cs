@@ -21,18 +21,19 @@ namespace NzbDrone.Core.Datastore
     {
         IEnumerable<TModel> All();
         int Count();
+        int Count(Expression<Func<TModel, bool>> predicate);
         TModel Get(int id);
+        IEnumerable<TModel> Get(IEnumerable<int> ids);
         TModel Find(int id);
         TModel Insert(TModel model);
         TModel Update(TModel model);
         TModel Upsert(TModel model);
         void SetFields(TModel model, params Expression<Func<TModel, object>>[] properties);
+        void SetFields(IList<TModel> models, params Expression<Func<TModel, object>>[] properties);
         void Delete(TModel model);
         void Delete(int id);
-        IEnumerable<TModel> Get(IEnumerable<int> ids);
         void InsertMany(IList<TModel> model);
         void UpdateMany(IList<TModel> model);
-        void SetFields(IList<TModel> models, params Expression<Func<TModel, object>>[] properties);
         void DeleteMany(List<TModel> model);
         void DeleteMany(IEnumerable<int> ids);
         void Purge(bool vacuum = false);
@@ -45,34 +46,14 @@ namespace NzbDrone.Core.Datastore
     public class BasicRepository<TModel> : IBasicRepository<TModel>
         where TModel : ModelBase, new()
     {
+        protected readonly IDatabase _database;
+        protected readonly string _table;
         private static readonly ILogger Logger = NzbDroneLogger.GetLogger(typeof(BasicRepository<TModel>));
-
         private readonly IEventAggregator _eventAggregator;
         private readonly PropertyInfo _keyProperty;
         private readonly List<PropertyInfo> _properties;
         private readonly string _updateSql;
         private readonly string _insertSql;
-
-        private static ResiliencePipeline RetryStrategy => new ResiliencePipelineBuilder()
-            .AddRetry(new RetryStrategyOptions
-            {
-                ShouldHandle = new PredicateBuilder().Handle<SQLiteException>(ex => ex.ResultCode == SQLiteErrorCode.Busy),
-                Delay = TimeSpan.FromMilliseconds(100),
-                MaxRetryAttempts = 3,
-                BackoffType = DelayBackoffType.Exponential,
-                UseJitter = true,
-                OnRetry = args =>
-                {
-                    Logger.Warn(args.Outcome.Exception, "Failed writing to database. Retry #{0}", args.AttemptNumber);
-
-                    return default;
-                }
-            })
-            .Build();
-
-        protected readonly IDatabase _database;
-        protected readonly string _table;
-
         public BasicRepository(IDatabase database, IEventAggregator eventAggregator)
         {
             _database = database;
@@ -91,19 +72,47 @@ namespace NzbDrone.Core.Datastore
             _updateSql = GetUpdateSql(_properties);
         }
 
-        protected virtual SqlBuilder Builder() => new SqlBuilder(_database.DatabaseType);
+        protected virtual bool PublishModelEvents => false;
+        private static ResiliencePipeline RetryStrategy => new ResiliencePipelineBuilder()
+            .AddRetry(new RetryStrategyOptions
+            {
+                ShouldHandle = new PredicateBuilder().Handle<SQLiteException>(ex => ex.ResultCode == SQLiteErrorCode.Busy),
+                Delay = TimeSpan.FromMilliseconds(100),
+                MaxRetryAttempts = 3,
+                BackoffType = DelayBackoffType.Exponential,
+                UseJitter = true,
+                OnRetry = args =>
+                {
+                    Logger.Warn(args.Outcome.Exception, "Failed writing to database. Retry #{0}", args.AttemptNumber);
 
-        protected virtual List<TModel> Query(SqlBuilder builder) => _database.Query<TModel>(builder).ToList();
-
-        protected List<TModel> Query(Expression<Func<TModel, bool>> where) => Query(Builder().Where(where));
-
-        protected virtual List<TModel> QueryDistinct(SqlBuilder builder) => _database.QueryDistinct<TModel>(builder).ToList();
+                    return default;
+                }
+            })
+            .Build();
 
         public int Count()
         {
             using (var conn = _database.OpenConnection())
             {
+                // _table comes from TableMapping, not user input, and a table name cannot be a query parameter
+#pragma warning disable S2077
                 return conn.ExecuteScalar<int>($"SELECT COUNT(*) FROM \"{_table}\"");
+#pragma warning restore S2077
+            }
+        }
+
+        // Counted in SQL rather than by materialising the rows: the callers only want the
+        // number, and the tables this is asked about are the library-sized ones.
+        public int Count(Expression<Func<TModel, bool>> predicate)
+        {
+            var sql = new SqlBuilder(_database.DatabaseType)
+                .SelectCount()
+                .Where(predicate)
+                .AddPageCountTemplate(typeof(TModel));
+
+            using (var conn = _database.OpenConnection())
+            {
+                return conn.ExecuteScalar<int>(sql.RawSql, sql.Parameters);
             }
         }
 
@@ -124,13 +133,6 @@ namespace NzbDrone.Core.Datastore
             return model;
         }
 
-        public TModel Find(int id)
-        {
-            var model = Query(c => c.Id == id).SingleOrDefault();
-
-            return model;
-        }
-
         public IEnumerable<TModel> Get(IEnumerable<int> ids)
         {
             if (!ids.Any())
@@ -138,14 +140,32 @@ namespace NzbDrone.Core.Datastore
                 return Array.Empty<TModel>();
             }
 
-            var result = Query(x => ids.Contains(x.Id));
+            var distinctIds = ids.Distinct().ToList();
+            var result = Query(x => distinctIds.Contains(x.Id));
 
-            if (result.Count != ids.Count())
+            if (result.Count != distinctIds.Count)
             {
-                throw new ApplicationException($"Expected query to return {ids.Count()} rows but returned {result.Count}");
+                var missingId = distinctIds.Except(result.Select(x => x.Id)).First();
+
+                throw new ModelNotFoundException(typeof(TModel), missingId);
             }
 
             return result;
+        }
+
+        public virtual PagingSpec<TModel> GetPaged(PagingSpec<TModel> pagingSpec)
+        {
+            pagingSpec.Records = GetPagedRecords(PagedBuilder(), pagingSpec, PagedQuery);
+            pagingSpec.TotalRecords = GetPagedRecordCount(PagedBuilder().SelectCount(), pagingSpec);
+
+            return pagingSpec;
+        }
+
+        public TModel Find(int id)
+        {
+            var model = Query(c => c.Id == id).SingleOrDefault();
+
+            return model;
         }
 
         public TModel SingleOrDefault()
@@ -171,51 +191,6 @@ namespace NzbDrone.Core.Datastore
             }
 
             ModelCreated(model);
-
-            return model;
-        }
-
-        private string GetInsertSql()
-        {
-            var sbColumnList = new StringBuilder(null);
-            for (var i = 0; i < _properties.Count; i++)
-            {
-                var property = _properties[i];
-                sbColumnList.AppendFormat("\"{0}\"", property.Name);
-                if (i < _properties.Count - 1)
-                {
-                    sbColumnList.Append(", ");
-                }
-            }
-
-            var sbParameterList = new StringBuilder(null);
-            for (var i = 0; i < _properties.Count; i++)
-            {
-                var property = _properties[i];
-                sbParameterList.AppendFormat("@{0}", property.Name);
-                if (i < _properties.Count - 1)
-                {
-                    sbParameterList.Append(", ");
-                }
-            }
-
-            if (_database.DatabaseType == DatabaseType.PostgreSQL)
-            {
-                return $"INSERT INTO \"{_table}\" ({sbColumnList.ToString()}) VALUES ({sbParameterList.ToString()}) RETURNING \"Id\"";
-            }
-
-            return $"INSERT INTO {_table} ({sbColumnList.ToString()}) VALUES ({sbParameterList.ToString()}); SELECT last_insert_rowid() id";
-        }
-
-        private TModel Insert(IDbConnection connection, IDbTransaction transaction, TModel model)
-        {
-            SqlBuilderExtensions.LogQuery(_insertSql, model);
-
-            var multi = RetryStrategy.Execute(static (state, _) => state.connection.QueryMultiple(state._insertSql, state.model, state.transaction), (connection, _insertSql, model, transaction));
-
-            var multiRead = multi.Read();
-            var id = (int)(multiRead.First().id ?? multiRead.First().Id);
-            _keyProperty.SetValue(model, id);
 
             return model;
         }
@@ -378,31 +353,18 @@ namespace NzbDrone.Core.Datastore
             return model;
         }
 
-        public void UpdateMany(IList<TModel> models)
+        public void UpdateMany(IList<TModel> model)
         {
-            if (models.Any(x => x.Id == 0))
+            if (model.Any(x => x.Id == 0))
             {
                 throw new InvalidOperationException("Can't update model with ID 0");
             }
 
             using (var conn = _database.OpenConnection())
+            using (var tran = conn.BeginTransaction(IsolationLevel.ReadCommitted))
             {
-                UpdateFields(conn, null, models, _properties);
-            }
-        }
-
-        protected void Delete(Expression<Func<TModel, bool>> where)
-        {
-            Delete(Builder().Where<TModel>(where));
-        }
-
-        protected void Delete(SqlBuilder builder)
-        {
-            var sql = builder.AddDeleteTemplate(typeof(TModel));
-
-            using (var conn = _database.OpenConnection())
-            {
-                conn.Execute(sql.RawSql, sql.Parameters);
+                UpdateFields(conn, tran, model, _properties);
+                tran.Commit();
             }
         }
 
@@ -424,9 +386,9 @@ namespace NzbDrone.Core.Datastore
             }
         }
 
-        public void DeleteMany(List<TModel> models)
+        public void DeleteMany(List<TModel> model)
         {
-            DeleteMany(models.Select(m => m.Id));
+            DeleteMany(model.Select(m => m.Id));
         }
 
         public TModel Upsert(TModel model)
@@ -445,18 +407,16 @@ namespace NzbDrone.Core.Datastore
         {
             using (var conn = _database.OpenConnection())
             {
+                // _table comes from TableMapping, not user input, and a table name cannot be a query parameter
+#pragma warning disable S2077
                 conn.Execute($"DELETE FROM \"{_table}\"");
+#pragma warning restore S2077
             }
 
             if (vacuum)
             {
                 Vacuum();
             }
-        }
-
-        protected void Vacuum()
-        {
-            _database.Vacuum();
         }
 
         public bool HasItems()
@@ -491,14 +451,152 @@ namespace NzbDrone.Core.Datastore
             var propertiesToUpdate = properties.Select(x => x.GetMemberName()).ToList();
 
             using (var conn = _database.OpenConnection())
+            using (var tran = conn.BeginTransaction(IsolationLevel.ReadCommitted))
             {
-                UpdateFields(conn, null, models, propertiesToUpdate);
+                UpdateFields(conn, tran, models, propertiesToUpdate);
+                tran.Commit();
             }
 
             foreach (var model in models)
             {
                 ModelUpdated(model);
             }
+        }
+
+        protected static void AddFilters(SqlBuilder builder, PagingSpec<TModel> pagingSpec)
+        {
+            var filters = pagingSpec.FilterExpressions;
+
+            foreach (var filter in filters)
+            {
+                builder.Where<TModel>(filter);
+            }
+        }
+
+        protected virtual SqlBuilder Builder() => new SqlBuilder(_database.DatabaseType);
+
+        protected virtual List<TModel> Query(SqlBuilder builder) => _database.Query<TModel>(builder).ToList();
+
+        protected List<TModel> Query(Expression<Func<TModel, bool>> where) => Query(Builder().Where(where));
+
+        protected virtual List<TModel> QueryDistinct(SqlBuilder builder) => _database.QueryDistinct<TModel>(builder).ToList();
+
+        protected void Delete(Expression<Func<TModel, bool>> where)
+        {
+            Delete(Builder().Where<TModel>(where));
+        }
+
+        protected void Delete(SqlBuilder builder)
+        {
+            var sql = builder.AddDeleteTemplate(typeof(TModel));
+
+            using (var conn = _database.OpenConnection())
+            {
+                conn.Execute(sql.RawSql, sql.Parameters);
+            }
+        }
+
+        protected void Vacuum()
+        {
+            _database.Vacuum();
+        }
+
+        protected virtual SqlBuilder PagedBuilder() => Builder();
+        protected virtual IEnumerable<TModel> PagedQuery(SqlBuilder sql) => Query(sql);
+
+        protected List<TModel> GetPagedRecords(SqlBuilder builder, PagingSpec<TModel> pagingSpec, Func<SqlBuilder, IEnumerable<TModel>> queryFunc, string customSortExpression = null)
+        {
+            AddFilters(builder, pagingSpec);
+
+            if (pagingSpec.SortKey == null)
+            {
+                pagingSpec.SortKey = $"{_table}.{_keyProperty.Name}";
+            }
+
+            var orderByClause = BuildOrderByClause(pagingSpec, customSortExpression);
+            builder.OrderBy(orderByClause);
+
+            return queryFunc(builder).ToList();
+        }
+
+        protected int GetPagedRecordCount(SqlBuilder builder, PagingSpec<TModel> pagingSpec, string template = null)
+        {
+            AddFilters(builder, pagingSpec);
+
+            SqlBuilder.Template sql;
+            if (template != null)
+            {
+                sql = builder.AddTemplate(template).LogQuery();
+            }
+            else
+            {
+                sql = builder.AddPageCountTemplate(typeof(TModel));
+            }
+
+            using (var conn = _database.OpenConnection())
+            {
+                return conn.ExecuteScalar<int>(sql.RawSql, sql.Parameters);
+            }
+        }
+
+        protected void ModelCreated(TModel model)
+        {
+            PublishModelEvent(model, ModelAction.Created);
+        }
+
+        protected void ModelUpdated(TModel model)
+        {
+            PublishModelEvent(model, ModelAction.Updated);
+        }
+
+        protected void ModelDeleted(TModel model)
+        {
+            PublishModelEvent(model, ModelAction.Deleted);
+        }
+
+        private string GetInsertSql()
+        {
+            var sbColumnList = new StringBuilder(null);
+            for (var i = 0; i < _properties.Count; i++)
+            {
+                var property = _properties[i];
+                sbColumnList.AppendFormat("\"{0}\"", property.Name);
+                if (i < _properties.Count - 1)
+                {
+                    sbColumnList.Append(", ");
+                }
+            }
+
+            var sbParameterList = new StringBuilder(null);
+            for (var i = 0; i < _properties.Count; i++)
+            {
+                var property = _properties[i];
+                sbParameterList.AppendFormat("@{0}", property.Name);
+                if (i < _properties.Count - 1)
+                {
+                    sbParameterList.Append(", ");
+                }
+            }
+
+            if (_database.DatabaseType == DatabaseType.PostgreSQL)
+            {
+                return $"INSERT INTO \"{_table}\" ({sbColumnList.ToString()}) VALUES ({sbParameterList.ToString()}) RETURNING \"Id\"";
+            }
+
+            return $"INSERT INTO {_table} ({sbColumnList.ToString()}) VALUES ({sbParameterList.ToString()}); SELECT last_insert_rowid() id";
+        }
+
+        private TModel Insert(IDbConnection connection, IDbTransaction transaction, TModel model)
+        {
+            SqlBuilderExtensions.LogQuery(_insertSql, model);
+
+            var multi = RetryStrategy.Execute(static (state, _) => state.connection.QueryMultiple(state._insertSql, state.model, state.transaction), (connection, _insertSql, model, transaction));
+
+            var multiRead = multi.Read();
+            var id = (int)(multiRead.First().id ?? multiRead.First().Id);
+            _keyProperty.SetValue(model, id);
+
+            return model;
         }
 
         private string GetUpdateSql(List<PropertyInfo> propertiesToUpdate)
@@ -542,77 +640,40 @@ namespace NzbDrone.Core.Datastore
             RetryStrategy.Execute(static (state, _) => state.connection.Execute(state.sql, state.models, transaction: state.transaction), (connection, sql, models, transaction));
         }
 
-        protected virtual SqlBuilder PagedBuilder() => Builder();
-        protected virtual IEnumerable<TModel> PagedQuery(SqlBuilder sql) => Query(sql);
-
-        public virtual PagingSpec<TModel> GetPaged(PagingSpec<TModel> pagingSpec)
+        // customSortExpression replaces the mapped column for callers whose sort key has no column
+        // to sort on - "quality" is a rank the caller joins in, not a value stored on the row.
+        // Unlike upstream, the default sort keys still apply as tiebreakers, so rows sharing a rank
+        // keep a stable order instead of falling back to whatever the database returns.
+        private string BuildOrderByClause(PagingSpec<TModel> pagingSpec, string customSortExpression = null)
         {
-            pagingSpec.Records = GetPagedRecords(PagedBuilder(), pagingSpec, PagedQuery);
-            pagingSpec.TotalRecords = GetPagedRecordCount(PagedBuilder().SelectCount(), pagingSpec);
-
-            return pagingSpec;
-        }
-
-        protected void AddFilters(SqlBuilder builder, PagingSpec<TModel> pagingSpec)
-        {
-            var filters = pagingSpec.FilterExpressions;
-
-            foreach (var filter in filters)
-            {
-                builder.Where<TModel>(filter);
-            }
-        }
-
-        protected List<TModel> GetPagedRecords(SqlBuilder builder, PagingSpec<TModel> pagingSpec, Func<SqlBuilder, IEnumerable<TModel>> queryFunc)
-        {
-            AddFilters(builder, pagingSpec);
-
-            if (pagingSpec.SortKey == null)
-            {
-                pagingSpec.SortKey = $"{_table}.{_keyProperty.Name}";
-            }
-
-            var sortKey = TableMapping.Mapper.GetSortKey(pagingSpec.SortKey);
-            var sortDirection = pagingSpec.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
             var pagingOffset = Math.Max(pagingSpec.Page - 1, 0) * pagingSpec.PageSize;
-            builder.OrderBy($"\"{sortKey.Table ?? _table}\".\"{sortKey.Column}\" {sortDirection} LIMIT {pagingSpec.PageSize} OFFSET {pagingOffset}");
 
-            return queryFunc(builder).ToList();
-        }
+            (string Table, string Column)? sortKey = customSortExpression == null ? TableMapping.Mapper.GetSortKey(pagingSpec.SortKey) : null;
+            var sortDirection = pagingSpec.SortDirection == SortDirection.Descending ? "DESC" : "ASC";
 
-        protected int GetPagedRecordCount(SqlBuilder builder, PagingSpec<TModel> pagingSpec, string template = null)
-        {
-            AddFilters(builder, pagingSpec);
+            var sbOrderByClause = new StringBuilder(null);
 
-            SqlBuilder.Template sql;
-            if (template != null)
+            sbOrderByClause.Append(customSortExpression != null
+                ? $"{customSortExpression} {sortDirection}"
+                : $"\"{sortKey.Value.Table ?? _table}\".\"{sortKey.Value.Column}\" {sortDirection}");
+
+            if (pagingSpec.DefaultSortKeys?.Any() == true)
             {
-                sql = builder.AddTemplate(template).LogQuery();
+                foreach (var defaultSortKey in pagingSpec.DefaultSortKeys)
+                {
+                    var key = TableMapping.Mapper.GetSortKey(defaultSortKey);
+                    if (sortKey.HasValue && key.Column == sortKey.Value.Column && key.Table == sortKey.Value.Table)
+                    {
+                        continue;
+                    }
+
+                    sbOrderByClause.Append($", \"{key.Table ?? _table}\".\"{key.Column}\" ASC");
+                }
             }
-            else
-            {
-                sql = builder.AddPageCountTemplate(typeof(TModel));
-            }
 
-            using (var conn = _database.OpenConnection())
-            {
-                return conn.ExecuteScalar<int>(sql.RawSql, sql.Parameters);
-            }
-        }
+            sbOrderByClause.Append($" LIMIT {pagingSpec.PageSize} OFFSET {pagingOffset}");
 
-        protected void ModelCreated(TModel model)
-        {
-            PublishModelEvent(model, ModelAction.Created);
-        }
-
-        protected void ModelUpdated(TModel model)
-        {
-            PublishModelEvent(model, ModelAction.Updated);
-        }
-
-        protected void ModelDeleted(TModel model)
-        {
-            PublishModelEvent(model, ModelAction.Deleted);
+            return sbOrderByClause.ToString();
         }
 
         private void PublishModelEvent(TModel model, ModelAction action)
@@ -622,7 +683,5 @@ namespace NzbDrone.Core.Datastore
                 _eventAggregator.PublishEvent(new ModelEvent<TModel>(model, action));
             }
         }
-
-        protected virtual bool PublishModelEvents => false;
     }
 }

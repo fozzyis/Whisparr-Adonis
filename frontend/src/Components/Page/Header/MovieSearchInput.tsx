@@ -1,7 +1,5 @@
-import { push } from 'connected-react-router';
 import { ExtendedKeyboardEvent } from 'mousetrap';
 import React, {
-  FormEvent,
   KeyboardEvent,
   SyntheticEvent,
   useCallback,
@@ -11,222 +9,201 @@ import React, {
   useState,
 } from 'react';
 import Autosuggest from 'react-autosuggest';
-import { useDispatch, useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
-import { useDebouncedCallback } from 'use-debounce';
-import { Tag } from 'App/State/TagsAppState';
+import { useNavigate } from 'react-router-dom';
+import { useDebounce } from 'use-debounce';
 import Icon from 'Components/Icon';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import useKeyboardShortcuts from 'Helpers/Hooks/useKeyboardShortcuts';
 import { icons } from 'Helpers/Props';
 import Movie from 'Movie/Movie';
-import createAllMoviesSelector from 'Store/Selectors/createAllMoviesSelector';
-import createDeepEqualSelector from 'Store/Selectors/createDeepEqualSelector';
-import createTagsSelector from 'Store/Selectors/createTagsSelector';
+import Performer from 'Performer/Performer';
+import useLibrarySearch from 'Search/useLibrarySearch';
+import Studio from 'Studio/Studio';
 import translate from 'Utilities/String/translate';
 import MovieSearchResult from './MovieSearchResult';
-import styles from './MovieSearchInput.css';
+import PerformerSearchResult from './PerformerSearchResult';
+import StudioSearchResult from './StudioSearchResult';
+import styles from './MovieSearchInput.module.css';
 
 const ADD_NEW_MOVIE = 'addNewMovie';
 const ADD_NEW_SCENE = 'addNewScene';
+const ADD_NEW_PERFORMER = 'addNewPerformer';
+const ADD_NEW_STUDIO = 'addNewStudio';
 
-interface Match {
-  key: string;
-  refIndex: number;
-}
-
-interface AddNewMovieSuggestion {
-  type: 'addNewMovie' | 'addNewScene';
+interface AddNewSuggestion {
+  type:
+    | typeof ADD_NEW_MOVIE
+    | typeof ADD_NEW_SCENE
+    | typeof ADD_NEW_PERFORMER
+    | typeof ADD_NEW_STUDIO;
   title: string;
 }
 
-export interface SuggestedMovie
-  extends Pick<
-    Movie,
-    | 'title'
-    | 'year'
-    | 'titleSlug'
-    | 'sortTitle'
-    | 'images'
-    | 'tmdbId'
-    | 'itemType'
-    | 'studioTitle'
-    | 'genres'
-    | 'performerNames'
-    | 'runtime'
-    | 'releaseDate'
-  > {
+const ADD_NEW_LABEL_KEYS: Record<AddNewSuggestion['type'], string> = {
+  [ADD_NEW_MOVIE]: 'AddNewMovie',
+  [ADD_NEW_SCENE]: 'AddNewScene',
+  [ADD_NEW_PERFORMER]: 'AddNewPerformer',
+  [ADD_NEW_STUDIO]: 'AddNewStudio',
+};
+
+function isAddNewSuggestion(
+  suggestion: Suggestion
+): suggestion is AddNewSuggestion {
+  return suggestion.type in ADD_NEW_LABEL_KEYS;
+}
+
+// prettier-ignore
+export interface SuggestedMovie extends Pick<
+  Movie,
+  | 'title'
+  | 'year'
+  | 'titleSlug'
+  | 'sortTitle'
+  | 'images'
+  | 'tmdbId'
+  | 'itemType'
+  | 'studioTitle'
+  | 'genres'
+  | 'performerNames'
+  | 'runtime'
+  | 'releaseDate'
+> {
   firstCharacter: string;
-  tags: Tag[];
+  tags: number[];
 }
 
 interface MovieSuggestion {
+  type: 'movie';
   title: string;
-  indices: number[];
   item: SuggestedMovie;
-  matches: Match[];
-  refIndex: number;
 }
+
+interface PerformerSuggestion {
+  type: 'performer';
+  title: string;
+  item: Performer;
+}
+
+interface StudioSuggestion {
+  type: 'studio';
+  title: string;
+  item: Studio;
+}
+
+type Suggestion =
+  AddNewSuggestion | MovieSuggestion | PerformerSuggestion | StudioSuggestion;
 
 interface Section {
   title: string;
   loading?: boolean;
-  suggestions: MovieSuggestion[] | AddNewMovieSuggestion[];
+  suggestions: Suggestion[];
 }
 
-function createUnoptimizedSelector() {
-  return createSelector(
-    createAllMoviesSelector(),
-    createTagsSelector(),
-    (allMovies, allTags) => {
-      return allMovies.map((movie): SuggestedMovie => {
-        const {
-          title,
-          year,
-          titleSlug,
-          sortTitle,
-          images,
-          tmdbId,
-          itemType,
-          studioTitle,
-          genres = [],
-          performerNames = [],
-          runtime,
-          releaseDate,
-          tags = [],
-        } = movie;
-
-        return {
-          title,
-          year,
-          titleSlug,
-          sortTitle,
-          images,
-          tmdbId,
-          itemType,
-          studioTitle,
-          genres,
-          performerNames,
-          runtime,
-          releaseDate,
-          firstCharacter: title.charAt(0).toLowerCase(),
-          tags: tags.reduce<Tag[]>((acc, id) => {
-            const matchingTag = allTags.find((tag) => tag.id === id);
-
-            if (matchingTag) {
-              acc.push(matchingTag);
-            }
-
-            return acc;
-          }, []),
-        };
-      });
-    }
-  );
+function moviesToSuggestions(movies: readonly Movie[]): MovieSuggestion[] {
+  return movies.map((m) => ({
+    type: 'movie',
+    title: m.title,
+    item: {
+      ...m,
+      firstCharacter: m.title.charAt(0).toLowerCase(),
+      tags: m.tags || [],
+    },
+  }));
 }
 
-function createMoviesSelector() {
-  return createDeepEqualSelector(
-    createUnoptimizedSelector(),
-    (movies) => movies
-  );
+function performersToSuggestions(
+  performers: readonly Performer[]
+): PerformerSuggestion[] {
+  return performers.map((p) => ({
+    type: 'performer',
+    title: p.fullName || p.name,
+    item: p,
+  }));
+}
+
+function studiosToSuggestions(studios: readonly Studio[]): StudioSuggestion[] {
+  return studios.map((s) => ({ type: 'studio', title: s.title, item: s }));
+}
+
+function getSuggestionPath(suggestion: Suggestion, term: string) {
+  switch (suggestion.type) {
+    case ADD_NEW_MOVIE:
+      return `/add/new/movie?term=${encodeURIComponent(term)}`;
+    case ADD_NEW_SCENE:
+      return `/add/new/scene?term=${encodeURIComponent(term)}`;
+    case ADD_NEW_PERFORMER:
+      return `/add/new/performer?term=${encodeURIComponent(term)}`;
+    case ADD_NEW_STUDIO:
+      return `/add/new/studio?term=${encodeURIComponent(term)}`;
+    case 'performer':
+      return `/performer/${suggestion.item.foreignId}`;
+    case 'studio':
+      return `/studio/${suggestion.item.foreignId}`;
+    default:
+      return `/movie/${suggestion.item.titleSlug}`;
+  }
 }
 
 function MovieSearchInput() {
-  const movies = useSelector(createMoviesSelector());
-  const dispatch = useDispatch();
-  const { bindShortcut, unbindShortcut } = useKeyboardShortcuts();
-
+  const navigate = useNavigate();
   const [value, setValue] = useState('');
-  const [requestLoading, setRequestLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<MovieSuggestion[]>([]);
+  const [debouncedValue] = useDebounce(value, 250);
 
+  const { data, isLoading } = useLibrarySearch(debouncedValue);
+
+  const { bindShortcut, unbindShortcut } = useKeyboardShortcuts();
   const autosuggestRef = useRef<Autosuggest>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const worker = useRef<Worker | null>(null);
-  const isLoading = useRef(false);
-  const requestValue = useRef<string | null>(null);
+
+  // Autosuggest also highlights a row on mouse hover, so only a row reached
+  // with the arrow keys counts as chosen when Enter is pressed.
+  const hasKeyboardSelectionRef = useRef(false);
+
+  const resultSections = useMemo(() => {
+    const sections: Section[] = [
+      {
+        title: translate('Performers'),
+        suggestions: performersToSuggestions(data?.performers.records ?? []),
+      },
+      {
+        title: translate('Studios'),
+        suggestions: studiosToSuggestions(data?.studios.records ?? []),
+      },
+      {
+        title: translate('Scenes'),
+        suggestions: moviesToSuggestions(data?.scenes.records ?? []),
+      },
+      {
+        title: translate('Movies'),
+        suggestions: moviesToSuggestions(data?.movies.records ?? []),
+      },
+    ];
+
+    return sections.filter((section) => section.suggestions.length);
+  }, [data]);
 
   const suggestionGroups = useMemo(() => {
-    const result: Section[] = [];
+    const result: Section[] = [...resultSections];
 
-    if (suggestions.length || isLoading.current) {
-      result.push({
+    if (isLoading) {
+      result.unshift({
         title: translate('Existing'),
-        loading: isLoading.current,
-        suggestions,
+        loading: true,
+        suggestions: [],
       });
     }
 
     result.push({
       title: translate('Add'),
       suggestions: [
-        {
-          type: ADD_NEW_MOVIE,
-          title: value,
-        },
-        {
-          type: ADD_NEW_SCENE,
-          title: value,
-        },
+        { type: ADD_NEW_MOVIE, title: value },
+        { type: ADD_NEW_SCENE, title: value },
+        { type: ADD_NEW_PERFORMER, title: value },
+        { type: ADD_NEW_STUDIO, title: value },
       ],
     });
-
     return result;
-  }, [suggestions, value]);
-
-  const handleSuggestionsReceived = useCallback(
-    (message: { data: { value: string; suggestions: MovieSuggestion[] } }) => {
-      const { value, suggestions } = message.data;
-
-      if (!isLoading.current) {
-        requestValue.current = null;
-        setRequestLoading(false);
-      } else if (value === requestValue.current) {
-        setSuggestions(suggestions);
-        requestValue.current = null;
-        setRequestLoading(false);
-        isLoading.current = false;
-        // setLoading(false);
-      } else {
-        setSuggestions(suggestions);
-        setRequestLoading(true);
-
-        const payload = {
-          value: requestValue,
-          movies,
-        };
-
-        worker.current?.postMessage(payload);
-      }
-    },
-    [movies]
-  );
-
-  const requestSuggestions = useDebouncedCallback((value: string) => {
-    if (!isLoading.current) {
-      return;
-    }
-
-    requestValue.current = value;
-    setRequestLoading(true);
-
-    if (!requestLoading) {
-      const payload = {
-        value,
-        movies,
-      };
-
-      worker.current?.postMessage(payload);
-    }
-  }, 250);
-
-  const reset = useCallback(() => {
-    setValue('');
-    setSuggestions([]);
-    // setLoading(false);
-    isLoading.current = false;
-  }, []);
+  }, [resultSections, value, isLoading]);
 
   const focusInput = useCallback((event: ExtendedKeyboardEvent) => {
     event.preventDefault();
@@ -258,39 +235,30 @@ function MovieSearchInput() {
   }, []);
 
   const renderSuggestion = useCallback(
-    (
-      item: AddNewMovieSuggestion | MovieSuggestion,
-      { query }: { query: string }
-    ) => {
-      if ('type' in item) {
-        if (item.type === ADD_NEW_MOVIE) {
-          return (
-            <div className={styles.addNewMovieSuggestion}>
-              {`Add new movie: "${query}"`}
-            </div>
-          );
-        }
-
-        if (item.type === ADD_NEW_SCENE) {
-          return (
-            <div className={styles.addNewMovieSuggestion}>
-              {`Add new scene: "${query}"`}
-            </div>
-          );
-        }
+    (item: Suggestion, { query }: { query: string }) => {
+      if (isAddNewSuggestion(item)) {
+        return (
+          <div className={styles.addNewMovieSuggestion}>
+            {`${translate(ADD_NEW_LABEL_KEYS[item.type])}: "${query}"`}
+          </div>
+        );
       }
 
-      const movieItem = item as MovieSuggestion;
-      return (
-        <MovieSearchResult {...movieItem.item} match={movieItem.matches[0]} />
-      );
+      switch (item.type) {
+        case 'performer':
+          return <PerformerSearchResult {...item.item} />;
+        case 'studio':
+          return <StudioSearchResult {...item.item} />;
+        default:
+          return <MovieSearchResult {...item.item} />;
+      }
     },
     []
   );
 
   const handleChange = useCallback(
     (
-      _event: FormEvent<HTMLElement>,
+      _event: SyntheticEvent<HTMLElement>,
       {
         newValue,
         method,
@@ -300,9 +268,18 @@ function MovieSearchInput() {
       }
     ) => {
       if (method === 'up' || method === 'down') {
+        hasKeyboardSelectionRef.current = true;
         return;
       }
 
+      // Autosuggest reports Enter on a highlighted row as a change to that
+      // row's title. handleKeyDown decides where Enter goes, so keep the typed
+      // text and the arrow-key state as they are.
+      if (method === 'enter') {
+        return;
+      }
+
+      hasKeyboardSelectionRef.current = false;
       setValue(newValue);
     },
     []
@@ -310,110 +287,69 @@ function MovieSearchInput() {
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
-      if (event.shiftKey || event.altKey || event.ctrlKey) {
-        return;
-      }
+      if (event.shiftKey || event.altKey || event.ctrlKey) return;
 
       if (event.key === 'Escape') {
-        reset();
+        setValue('');
         return;
       }
 
-      if (event.key !== 'Tab' && event.key !== 'Enter') {
-        return;
-      }
+      if (event.key !== 'Tab' && event.key !== 'Enter') return;
+      if (!autosuggestRef.current) return;
 
-      if (!autosuggestRef.current) {
-        return;
-      }
+      // Tab in an empty box should move focus, not run a search for nothing.
+      if (!inputRef.current?.value) return;
 
       const { highlightedSectionIndex, highlightedSuggestionIndex } =
         autosuggestRef.current.state;
 
-      if (!suggestions.length || highlightedSectionIndex) {
-        dispatch(
-          push(
-            `${window.Whisparr.urlBase}/add/new/movie?term=${encodeURIComponent(
-              value
-            )}`
-          )
-        );
+      const selectedSuggestion =
+        hasKeyboardSelectionRef.current &&
+        highlightedSectionIndex != null &&
+        highlightedSuggestionIndex != null
+          ? suggestionGroups[highlightedSectionIndex]?.suggestions[
+              highlightedSuggestionIndex
+            ]
+          : undefined;
 
-        inputRef.current?.blur();
-        reset();
+      hasKeyboardSelectionRef.current = false;
 
-        return;
+      if (selectedSuggestion) {
+        if (!isAddNewSuggestion(selectedSuggestion)) {
+          setValue('');
+        }
+
+        navigate(getSuggestionPath(selectedSuggestion, value));
+      } else {
+        navigate(`/search?${new URLSearchParams({ term: value }).toString()}`);
       }
 
-      // If a suggestion is not selected go to the first movie,
-      // otherwise go to the selected movie.
-
-      const selectedSuggestion =
-        highlightedSuggestionIndex == null
-          ? suggestions[0]
-          : suggestions[highlightedSuggestionIndex];
-
-      dispatch(
-        push(
-          `${window.Whisparr.urlBase}/movie/${selectedSuggestion.item.titleSlug}`
-        )
-      );
-
       inputRef.current?.blur();
-      reset();
     },
-    [value, suggestions, dispatch, reset]
+    [value, suggestionGroups, navigate]
   );
-
-  const handleBlur = useCallback(() => {
-    reset();
-  }, [reset]);
-
-  const handleSuggestionsFetchRequested = useCallback(
-    ({ value }: { value: string }) => {
-      isLoading.current = true;
-
-      requestSuggestions(value);
-    },
-    [requestSuggestions]
-  );
-
-  const handleSuggestionsClearRequested = useCallback(() => {
-    setSuggestions([]);
-    isLoading.current = false;
-  }, []);
 
   const handleSuggestionSelected = useCallback(
     (
       _event: SyntheticEvent,
-      { suggestion }: { suggestion: MovieSuggestion | AddNewMovieSuggestion }
+      {
+        suggestion,
+        method,
+      }: { suggestion: Suggestion; method: 'click' | 'enter' }
     ) => {
-      if ('type' in suggestion) {
-        if (suggestion.type === ADD_NEW_MOVIE) {
-          dispatch(
-            push(
-              `${
-                window.Whisparr.urlBase
-              }/add/new/movie?term=${encodeURIComponent(value)}`
-            )
-          );
-        } else if (suggestion.type === ADD_NEW_SCENE) {
-          dispatch(
-            push(
-              `${
-                window.Whisparr.urlBase
-              }/add/new/scene?term=${encodeURIComponent(value)}`
-            )
-          );
-        }
-      } else {
-        setValue('');
-        dispatch(
-          push(`${window.Whisparr.urlBase}/movie/${suggestion.item.titleSlug}`)
-        );
+      // Autosuggest selects the highlighted row on Enter before handleKeyDown
+      // runs; leave Enter to handleKeyDown, which ignores a hovered row.
+      if (method === 'enter') {
+        return;
       }
+
+      if (!isAddNewSuggestion(suggestion)) {
+        setValue('');
+      }
+
+      navigate(getSuggestionPath(suggestion, value));
     },
-    [value, dispatch]
+    [value, navigate]
   );
 
   const inputProps = {
@@ -426,7 +362,6 @@ function MovieSearchInput() {
     spellCheck: false,
     onChange: handleChange,
     onKeyDown: handleKeyDown,
-    onBlur: handleBlur,
   };
 
   const theme = {
@@ -439,35 +374,6 @@ function MovieSearchInput() {
   };
 
   useEffect(() => {
-    worker.current = new Worker(new URL('./fuse.worker.ts', import.meta.url));
-
-    return () => {
-      if (worker.current) {
-        worker.current.terminate();
-        worker.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    worker.current?.addEventListener(
-      'message',
-      handleSuggestionsReceived,
-      false
-    );
-
-    return () => {
-      if (worker.current) {
-        worker.current.removeEventListener(
-          'message',
-          handleSuggestionsReceived,
-          false
-        );
-      }
-    };
-  }, [handleSuggestionsReceived]);
-
-  useEffect(() => {
     bindShortcut('focusMovieSearchInput', focusInput);
 
     return () => {
@@ -475,10 +381,13 @@ function MovieSearchInput() {
     };
   }, [bindShortcut, unbindShortcut, focusInput]);
 
+  // Dummy handlers for Autosuggest (required)
+  const handleSuggestionsFetchRequested = useCallback(() => {}, []);
+  const handleSuggestionsClearRequested = useCallback(() => {}, []);
+
   return (
     <div className={styles.wrapper}>
       <Icon name={icons.SEARCH} />
-
       <Autosuggest
         ref={autosuggestRef}
         inputProps={inputProps}

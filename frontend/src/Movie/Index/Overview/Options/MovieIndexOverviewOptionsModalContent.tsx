@@ -1,5 +1,4 @@
 import React, { useCallback } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import Form from 'Components/Form/Form';
 import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
@@ -10,9 +9,11 @@ import ModalContent from 'Components/Modal/ModalContent';
 import ModalFooter from 'Components/Modal/ModalFooter';
 import ModalHeader from 'Components/Modal/ModalHeader';
 import { inputTypes } from 'Helpers/Props';
-import { setMovieOverviewOption } from 'Store/Actions/movieIndexActions';
 import translate from 'Utilities/String/translate';
-import selectOverviewOptions from '../selectOverviewOptions';
+import {
+  setMovieIndexOverviewOption,
+  useMovieIndexOption,
+} from '../../movieIndexOptionsStore';
 
 const posterSizeOptions = [
   {
@@ -46,6 +47,7 @@ function MovieIndexOverviewOptionsModalContent(
 
   const {
     detailedProgressBar,
+    pageSize,
     size,
     showMonitored,
     showStudio,
@@ -55,15 +57,13 @@ function MovieIndexOverviewOptionsModalContent(
     showSizeOnDisk,
     showTags,
     showSearchAction,
-  } = useSelector(selectOverviewOptions);
-
-  const dispatch = useDispatch();
+  } = useMovieIndexOption('overviewOptions');
 
   const onOverviewOptionChange = useCallback(
     ({ name, value }: { name: string; value: unknown }) => {
-      dispatch(setMovieOverviewOption({ [name]: value }));
+      setMovieIndexOverviewOption({ [name]: value });
     },
-    [dispatch]
+    []
   );
 
   return (
@@ -72,6 +72,23 @@ function MovieIndexOverviewOptionsModalContent(
 
       <ModalBody>
         <Form>
+          <FormGroup>
+            <FormLabel>{translate('TablePageSize')}</FormLabel>
+            <FormInputGroup
+              type={inputTypes.NUMBER}
+              name="pageSize"
+              value={pageSize}
+              min={10}
+              max={1000}
+              helpText={translate('TablePageSizeHelpText')}
+              helpTextWarning={translate('TablePageSizeMinMaxHelpText', {
+                min: 10,
+                max: 1000,
+              })}
+              onChange={onOverviewOptionChange}
+            />
+          </FormGroup>
+
           <FormGroup>
             <FormLabel>{translate('PosterSize')}</FormLabel>
 

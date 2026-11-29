@@ -1,14 +1,13 @@
 import React, { useCallback } from 'react';
-import { useSelector } from 'react-redux';
 import MovieTagList from 'Components/MovieTagList';
 import TableRowCell from 'Components/Table/Cells/TableRowCell';
 import TableSelectCell from 'Components/Table/Cells/TableSelectCell';
 import Column from 'Components/Table/Column';
 import TableRow from 'Components/Table/TableRow';
-import { createQualityProfileSelectorForHook } from 'Store/Selectors/createQualityProfileSelector';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
 import { SelectStateInputProps } from 'typings/props';
 import translate from 'Utilities/String/translate';
-import styles from './ManageImportListsModalRow.css';
+import styles from './ManageImportListsModalRow.module.css';
 
 interface ManageImportListsModalRowProps {
   id: number;
@@ -17,6 +16,7 @@ interface ManageImportListsModalRowProps {
   qualityProfileId: number;
   implementation: string;
   tags: number[];
+  tagExisting: boolean;
   enabled: boolean;
   enableAuto: boolean;
   columns: Column[];
@@ -24,7 +24,9 @@ interface ManageImportListsModalRowProps {
   onSelectedChange(result: SelectStateInputProps): void;
 }
 
-function ManageImportListsModalRow(props: ManageImportListsModalRowProps) {
+function ManageImportListsModalRow(
+  props: Readonly<ManageImportListsModalRowProps>
+) {
   const {
     id,
     isSelected,
@@ -35,12 +37,11 @@ function ManageImportListsModalRow(props: ManageImportListsModalRowProps) {
     enabled,
     enableAuto,
     tags,
+    tagExisting,
     onSelectedChange,
   } = props;
 
-  const qualityProfile = useSelector(
-    createQualityProfileSelectorForHook(qualityProfileId)
-  );
+  const qualityProfile = useQualityProfile(qualityProfileId);
 
   const onSelectedChangeWrapper = useCallback(
     (result: SelectStateInputProps) => {
@@ -83,6 +84,10 @@ function ManageImportListsModalRow(props: ManageImportListsModalRowProps) {
 
       <TableRowCell className={styles.tags}>
         <MovieTagList tags={tags} />
+      </TableRowCell>
+
+      <TableRowCell className={styles.tagExisting}>
+        {tagExisting ? translate('Yes') : translate('No')}
       </TableRowCell>
     </TableRow>
   );

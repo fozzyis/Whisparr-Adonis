@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Claims;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using System.Xml;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
 using NzbDrone.Common.EnvironmentInfo;
@@ -33,12 +35,23 @@ namespace Whisparr.Http.Authentication
         }
 
         [HttpPost("login")]
+        [ProducesResponseType(StatusCodes.Status302Found)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
         public async Task<IActionResult> Login([FromForm] LoginResource resource, [FromQuery] string returnUrl = null)
         {
             var user = _authService.Login(HttpContext.Request, resource.Username, resource.Password);
 
             if (user == null)
             {
+                var lockoutEndTime = _authService.GetLockoutEndTime(HttpContext.Request);
+
+                if (lockoutEndTime.HasValue)
+                {
+                    var lockoutUntil = new DateTimeOffset(lockoutEndTime.Value, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+                    return Redirect($"~/login?returnUrl={returnUrl}&loginFailed=true&lockoutUntil={lockoutUntil}");
+                }
+
                 return Redirect($"~/login?returnUrl={returnUrl}&loginFailed=true");
             }
 
@@ -85,7 +98,41 @@ namespace Whisparr.Http.Authentication
             return Redirect(_configFileProvider.UrlBase + returnUrl);
         }
 
+        [HttpPost("reset-password/request")]
+        [ProducesResponseType(StatusCodes.Status302Found)]
+        public IActionResult RequestPasswordReset()
+        {
+            var token = _authService.RequestPasswordReset(HttpContext.Request);
+
+            if (token == null)
+            {
+                return Redirect("~/login?resetPassword=true&tokenSent=true&tokenUnavailable=true");
+            }
+
+            return Redirect("~/login?resetPassword=true&tokenSent=true");
+        }
+
+        [HttpPost("reset-password")]
+        [ProducesResponseType(StatusCodes.Status302Found)]
+        public IActionResult ResetPassword([FromForm] ResetPasswordResource resource)
+        {
+            if (resource.Username.IsNullOrWhiteSpace() ||
+                resource.Password.IsNullOrWhiteSpace() ||
+                resource.Password != resource.PasswordConfirmation)
+            {
+                return Redirect("~/login?resetPassword=true&tokenSent=true&resetInvalid=true");
+            }
+
+            if (!_authService.ResetPassword(HttpContext.Request, resource.Token, resource.Username, resource.Password))
+            {
+                return Redirect("~/login?resetPassword=true&tokenSent=true&resetFailed=true");
+            }
+
+            return Redirect("~/login?passwordReset=true");
+        }
+
         [HttpGet("logout")]
+        [ProducesResponseType(StatusCodes.Status302Found)]
         public async Task<IActionResult> Logout()
         {
             _authService.Logout(HttpContext);

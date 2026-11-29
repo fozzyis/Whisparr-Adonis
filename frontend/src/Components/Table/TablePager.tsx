@@ -7,7 +7,7 @@ import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import { icons } from 'Helpers/Props';
 import { InputChanged } from 'typings/inputs';
 import translate from 'Utilities/String/translate';
-import styles from './TablePager.css';
+import styles from './TablePager.module.css';
 
 interface TablePagerProps {
   page?: number;
@@ -84,9 +84,10 @@ function TablePager({
               isFirstPage && styles.disabledPageButton
             )}
             isDisabled={isFirstPage}
+            aria-label={translate('PagerGoToFirstPage')}
             onPress={onFirstPagePress}
           >
-            <Icon name={icons.PAGE_FIRST} />
+            <Icon name={icons.PAGE_FIRST} aria-hidden={true} />
           </Link>
 
           <Link
@@ -95,15 +96,20 @@ function TablePager({
               isFirstPage && styles.disabledPageButton
             )}
             isDisabled={isFirstPage}
+            aria-label={translate('PagerGoToPreviousPage')}
             onPress={onPreviousPagePress}
           >
-            <Icon name={icons.PAGE_PREVIOUS} />
+            <Icon name={icons.PAGE_PREVIOUS} aria-hidden={true} />
           </Link>
 
           <div className={styles.pageNumber}>
             {isShowingPageSelect ? null : (
               <Link
                 isDisabled={totalPages === 1}
+                aria-label={translate('PagerGoToPage', {
+                  page,
+                  totalPages: totalPages ?? 0,
+                })}
                 onPress={handleOpenPageSelectClick}
               >
                 {page} / {totalPages}
@@ -129,9 +135,10 @@ function TablePager({
               isLastPage && styles.disabledPageButton
             )}
             isDisabled={isLastPage}
+            aria-label={translate('PagerGoToNextPage')}
             onPress={onNextPagePress}
           >
-            <Icon name={icons.PAGE_NEXT} />
+            <Icon name={icons.PAGE_NEXT} aria-hidden={true} />
           </Link>
 
           <Link
@@ -140,9 +147,10 @@ function TablePager({
               isLastPage && styles.disabledPageButton
             )}
             isDisabled={isLastPage}
+            aria-label={translate('PagerGoToLastPage')}
             onPress={onLastPagePress}
           >
-            <Icon name={icons.PAGE_LAST} />
+            <Icon name={icons.PAGE_LAST} aria-hidden={true} />
           </Link>
         </div>
       </div>

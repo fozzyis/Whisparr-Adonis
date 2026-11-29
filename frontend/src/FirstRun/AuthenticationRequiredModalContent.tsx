@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import Alert from 'Components/Alert';
 import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
 import FormLabel from 'Components/Form/FormLabel';
-import SpinnerButton from 'Components/Link/SpinnerButton';
+import SpinnerErrorButton from 'Components/Link/SpinnerErrorButton';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import ModalBody from 'Components/Modal/ModalBody';
 import ModalContent from 'Components/Modal/ModalContent';
@@ -16,29 +15,28 @@ import {
   authenticationMethodOptions,
   authenticationRequiredOptions,
 } from 'Settings/General/SecuritySettings';
-import { clearPendingChanges } from 'Store/Actions/baseActions';
-import {
-  fetchGeneralSettings,
-  saveGeneralSettings,
-  setGeneralSettingsValue,
-} from 'Store/Actions/settingsActions';
-import { fetchStatus } from 'Store/Actions/systemActions';
-import createSettingsSectionSelector from 'Store/Selectors/createSettingsSectionSelector';
+import { useManageGeneralSettings } from 'Settings/General/useGeneralSettings';
+import useSystemStatus from 'System/Status/useSystemStatus';
 import { InputChanged } from 'typings/inputs';
+import General from 'typings/Settings/General';
 import translate from 'Utilities/String/translate';
-import styles from './AuthenticationRequiredModalContent.css';
-
-const SECTION = 'general';
-
-const selector = createSettingsSectionSelector(SECTION);
+import styles from './AuthenticationRequiredModalContent.module.css';
 
 function onModalClose() {
   // No-op
 }
 
 export default function AuthenticationRequiredModalContent() {
-  const { isPopulated, error, isSaving, settings } = useSelector(selector);
-  const dispatch = useDispatch();
+  const {
+    isFetched,
+    error,
+    isSaving,
+    saveError,
+    settings,
+    updateSetting,
+    saveSettings,
+  } = useManageGeneralSettings();
+  const { refetch: refetchStatus } = useSystemStatus();
 
   const {
     authenticationMethod,
@@ -46,40 +44,32 @@ export default function AuthenticationRequiredModalContent() {
     username,
     password,
     passwordConfirmation,
+    allowedHosts,
   } = settings;
 
   const wasSaving = usePrevious(isSaving);
 
-  useEffect(() => {
-    dispatch(fetchGeneralSettings());
-
-    return () => {
-      dispatch(clearPendingChanges({ section: `settings.${SECTION}` }));
-    };
-  }, [dispatch]);
-
   const onInputChange = useCallback(
-    (args: InputChanged) => {
-      // @ts-expect-error Actions aren't typed
-      dispatch(setGeneralSettingsValue(args));
+    ({ name, value }: InputChanged) => {
+      updateSetting(name as keyof General, value as General[keyof General]);
     },
-    [dispatch]
+    [updateSetting]
   );
 
   const authenticationEnabled =
     authenticationMethod && authenticationMethod.value !== 'none';
 
   useEffect(() => {
-    if (isSaving || !wasSaving) {
+    if (isSaving || !wasSaving || saveError) {
       return;
     }
 
-    dispatch(fetchStatus());
-  }, [isSaving, wasSaving, dispatch]);
+    refetchStatus();
+  }, [isSaving, wasSaving, saveError, refetchStatus]);
 
   const onPress = useCallback(() => {
-    dispatch(saveGeneralSettings());
-  }, [dispatch]);
+    saveSettings();
+  }, [saveSettings]);
 
   return (
     <ModalContent showCloseButton={false} onModalClose={onModalClose}>
@@ -90,7 +80,7 @@ export default function AuthenticationRequiredModalContent() {
           {translate('AuthenticationRequiredWarning')}
         </Alert>
 
-        {isPopulated && !error ? (
+        {isFetched && !error ? (
           <div>
             <FormGroup>
               <FormLabel>{translate('AuthenticationMethod')}</FormLabel>
@@ -173,21 +163,36 @@ export default function AuthenticationRequiredModalContent() {
                 {...passwordConfirmation}
               />
             </FormGroup>
+
+            <FormGroup>
+              <FormLabel>{translate('AllowedHosts')}</FormLabel>
+
+              <FormInputGroup
+                type={inputTypes.TEXT}
+                name="allowedHosts"
+                helpText={translate('AllowedHostsHelpText')}
+                helpTextWarning={translate('RestartRequiredHelpTextWarning')}
+                helpLink="https://wiki.servarr.com/whisparr/settings#host"
+                onChange={onInputChange}
+                {...allowedHosts}
+              />
+            </FormGroup>
           </div>
         ) : null}
 
-        {!isPopulated && !error ? <LoadingIndicator /> : null}
+        {!isFetched && !error ? <LoadingIndicator /> : null}
       </ModalBody>
 
       <ModalFooter>
-        <SpinnerButton
+        <SpinnerErrorButton
           kind={kinds.PRIMARY}
           isSpinning={isSaving}
           isDisabled={!authenticationEnabled}
+          error={saveError}
           onPress={onPress}
         >
           {translate('Save')}
-        </SpinnerButton>
+        </SpinnerErrorButton>
       </ModalFooter>
     </ModalContent>
   );

@@ -1,11 +1,11 @@
 import React from 'react';
-import { ParseModel } from 'App/State/ParseAppState';
 import FieldSet from 'Components/FieldSet';
 import MovieFormats from 'Movie/MovieFormats';
 import MovieTitleLink from 'Movie/MovieTitleLink';
 import translate from 'Utilities/String/translate';
+import { ParseModel } from './ParseModel';
 import ParseResultItem from './ParseResultItem';
-import styles from './ParseResult.css';
+import styles from './ParseResult.module.css';
 
 interface ParseResultProps {
   item: ParseModel;
@@ -122,7 +122,7 @@ function ParseResult(props: ParseResultProps) {
           data={
             movie ? (
               <MovieTitleLink
-                foreignId={movie.foreignId}
+                titleSlug={movie.titleSlug}
                 title={movie.title}
                 year={movie.year}
               />

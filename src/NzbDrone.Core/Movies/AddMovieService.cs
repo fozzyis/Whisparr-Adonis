@@ -14,6 +14,7 @@ using NzbDrone.Core.ImportLists.ImportExclusions;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.MetadataSource;
 using NzbDrone.Core.Movies.Commands;
+using NzbDrone.Core.Movies.Performers;
 using NzbDrone.Core.Movies.Studios;
 using NzbDrone.Core.Organizer;
 using NzbDrone.Core.Parser;
@@ -34,6 +35,7 @@ namespace NzbDrone.Core.Movies
     {
         private readonly IMovieService _movieService;
         private readonly IStudioService _studioService;
+        private readonly IPerformerService _performerService;
         private readonly IMovieMetadataService _movieMetadataService;
         private readonly IProvideMovieInfo _movieInfo;
         private readonly IBuildFileNames _fileNameBuilder;
@@ -46,11 +48,12 @@ namespace NzbDrone.Core.Movies
 
         public AddMovieService(IMovieService movieService,
                                 IStudioService studioService,
+                                IPerformerService performerService,
                                 IMovieMetadataService movieMetadataService,
                                 IProvideMovieInfo movieInfo,
                                 IBuildFileNames fileNameBuilder,
                                 IAddMovieValidator addMovieValidator,
-                                ImportListExclusionService importListExclusionService,
+                                IImportListExclusionService importListExclusionService,
                                 IRootFolderService rootFolderService,
                                 IConfigService configService,
                                 ITagRepository tagRepository,
@@ -58,6 +61,7 @@ namespace NzbDrone.Core.Movies
         {
             _movieService = movieService;
             _studioService = studioService;
+            _performerService = performerService;
             _movieMetadataService = movieMetadataService;
             _movieInfo = movieInfo;
             _fileNameBuilder = fileNameBuilder;
@@ -135,6 +139,15 @@ namespace NzbDrone.Core.Movies
                     }
 
                     _logger.Error("Foreign ID {0} was not added due to validation failures. {1}", m.ForeignId, ex.Message);
+                }
+                catch (ExcludedException ex)
+                {
+                    if (!ignoreErrors)
+                    {
+                        throw;
+                    }
+
+                    _logger.Warn(ex, "Foreign ID {0} was not added due to validation failures. {1}", m.ForeignId, ex.Message);
                 }
                 catch (HttpException ex)
                 {
@@ -265,7 +278,7 @@ namespace NzbDrone.Core.Movies
                         {
                             newExclusion.Reason = ImportExclusionReason.StudioExclusion;
                             _importListExclusionService.AddExclusion(newExclusion);
-                            throw new ValidationException($"Studio: [{newMovie.MovieMetadata.Value.Studio.Title}] has been excluded");
+                            throw new ExcludedException($"Studio: [{newMovie.MovieMetadata.Value.Studio.Title}] has been excluded");
                         }
                         else
                         {
@@ -291,7 +304,7 @@ namespace NzbDrone.Core.Movies
                                 {
                                     newExclusion.Reason = ImportExclusionReason.StudioAfterDate;
                                     _importListExclusionService.AddExclusion(newExclusion);
-                                    throw new ValidationException($"Studio After Date: [{newMovie.MovieMetadata.Value.Studio.Title}] has an after date of {dateTime.ToString("yyyy-MM-dd")}. Marking movie as unmonitored.");
+                                    throw new ExcludedException($"Studio After Date: [{newMovie.MovieMetadata.Value.Studio.Title}] has an after date of {dateTime.ToString("yyyy-MM-dd")}. Marking movie as unmonitored.");
                                 }
                                 else
                                 {
@@ -319,7 +332,7 @@ namespace NzbDrone.Core.Movies
                         {
                             newExclusion.Reason = ImportExclusionReason.CollectionExclusion;
                             _importListExclusionService.AddExclusion(newExclusion);
-                            throw new ValidationException($"Studio: [{newMovie.MovieMetadata.Value.Studio.Title}] has been excluded");
+                            throw new ExcludedException($"Studio: [{newMovie.MovieMetadata.Value.Studio.Title}] has been excluded");
                         }
                         else
                         {
@@ -335,29 +348,59 @@ namespace NzbDrone.Core.Movies
                     }
                 }
 
-                var performerForeignIds = newMovie.MovieMetadata.Value.PerformerForeignIds;
+                var performerForeignIds = newMovie.MovieMetadata.Value.PerformerForeignIds ?? new List<string>();
                 var excludedItems = _importListExclusionService.GetAllByType(ImportExclusionType.Performer);
-                if (excludedItems != null)
+                var excludedPerformers = excludedItems?.Where(e => performerForeignIds.Contains(e.ForeignId)).ToList() ?? new List<ImportListExclusion>();
+
+                if (excludedPerformers.Any())
                 {
-                    var excludedPerformers = excludedItems.Where(e => performerForeignIds.Contains(e.ForeignId)).ToList();
-                    if (excludedPerformers.Any())
+                    if (_configService.WhisparrAlwaysExcludePerformersTag.IsNullOrWhiteSpace())
                     {
-                        if (_configService.WhisparrAlwaysExcludePerformersTag.IsNullOrWhiteSpace())
+                        newExclusion.Reason = ImportExclusionReason.PerformerExclusion;
+                        _importListExclusionService.AddExclusion(newExclusion);
+                        throw new ExcludedException($"Performer: [{string.Join(",", excludedPerformers.Select(ep => ep.ToString()).ToList())}] has been excluded");
+                    }
+                    else
+                    {
+                        var tag = AddTag(new Tag { Label = _configService.WhisparrAlwaysExcludePerformersTag });
+                        if (tag != null)
                         {
-                            newExclusion.Reason = ImportExclusionReason.PerformerExclusion;
+                            newMovie.Tags.Add(tag.Id);
+                        }
+
+                        newMovie.Monitored = false;
+                        _logger.Info("Performer: [{0}] has been excluded. Marking movie as unmonitored.", string.Join(",", excludedPerformers.Select(ep => ep.ToString()).ToList()));
+                    }
+                }
+                else if (performerForeignIds.Any())
+                {
+                    // A scene has one studio but any number of performers, so a single credited
+                    // performer's after date is enough to hold it back; performers without a date
+                    // set never block anything.
+                    var performersAfterDate = _performerService.FindByForeignIds(performerForeignIds)
+                        .Where(p => p.AfterDate.HasValue && newMovie.MovieMetadata?.Value?.ReleaseDateUtc < p.AfterDate.Value)
+                        .ToList();
+
+                    if (performersAfterDate.Any())
+                    {
+                        var performerDates = string.Join(", ", performersAfterDate.Select(p => $"{p.Name} ({p.AfterDate.Value:yyyy-MM-dd})"));
+
+                        if (_configService.WhisparrAlwaysExcludePerformersAfterTag.IsNullOrWhiteSpace())
+                        {
+                            newExclusion.Reason = ImportExclusionReason.PerformerAfterDate;
                             _importListExclusionService.AddExclusion(newExclusion);
-                            throw new ValidationException($"Performer: [{string.Join(",", excludedPerformers.Select(ep => ep.ToString()).ToList())}] has been excluded");
+                            throw new ExcludedException($"Performer After Date: [{performerDates}] is after the release date");
                         }
                         else
                         {
-                            var tag = AddTag(new Tag { Label = _configService.WhisparrAlwaysExcludePerformersTag });
+                            var tag = AddTag(new Tag { Label = _configService.WhisparrAlwaysExcludePerformersAfterTag });
                             if (tag != null)
                             {
                                 newMovie.Tags.Add(tag.Id);
                             }
 
                             newMovie.Monitored = false;
-                            _logger.Info("Performer: [{0}] has been excluded. Marking movie as unmonitored.", string.Join(",", excludedPerformers.Select(ep => ep.ToString()).ToList()));
+                            _logger.Info("Performer: [{0}] has an after date later than the release. Marking movie as unmonitored.", performerDates);
                         }
                     }
                 }
@@ -382,7 +425,7 @@ namespace NzbDrone.Core.Movies
                     {
                         newExclusion.Reason = ImportExclusionReason.TagExclusion;
                         _importListExclusionService.AddExclusion(newExclusion);
-                        throw new ValidationException($"Tag(s): [{string.Join(",", exclusions.Select(et => et.ToString()).ToList())}] excluded");
+                        throw new ExcludedException($"Tag(s): [{string.Join(",", exclusions.Select(et => et.ToString()).ToList())}] excluded");
                     }
                     else
                     {

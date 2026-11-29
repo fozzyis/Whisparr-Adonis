@@ -26,13 +26,17 @@ namespace Whisparr.Api.V3.Search
         private readonly IMapCoversToLocal _coverMapper;
         private readonly IConfigService _configService;
         private readonly IImportListExclusionService _exclusionService;
+        private readonly IMovieService _movieService;
+        private readonly IStudioService _studioService;
 
         public SearchController(ISearchForNewMovie searchProxy,
                                 IBuildFileNames fileNameBuilder,
                                 INamingConfigService namingService,
                                 IMapCoversToLocal coverMapper,
                                 IConfigService configService,
-                                IImportListExclusionService exclusionService)
+                                IImportListExclusionService exclusionService,
+                                IMovieService movieService,
+                                IStudioService studioService)
         {
             _searchProxy = searchProxy;
             _fileNameBuilder = fileNameBuilder;
@@ -40,34 +44,68 @@ namespace Whisparr.Api.V3.Search
             _coverMapper = coverMapper;
             _configService = configService;
             _exclusionService = exclusionService;
+            _movieService = movieService;
+            _studioService = studioService;
         }
 
         [HttpGet("scene")]
-        public object SearchScene([FromQuery] string term)
+        public List<SearchResource> SearchScene([FromQuery] string term)
         {
             var searchResults = _searchProxy.SearchForNewEntity(term, ItemType.Scene);
-            return MapToResource(searchResults).ToList();
+            var searchResources = MapToResource(searchResults).ToList();
+            MapToExistingMovies(searchResources);
+            return searchResources;
         }
 
         [HttpGet("movie")]
-        public object SearchMovie([FromQuery] string term)
+        public List<SearchResource> SearchMovie([FromQuery] string term)
         {
             var searchResults = _searchProxy.SearchForNewEntity(term, ItemType.Movie);
-            return MapToResource(searchResults).ToList();
+            var searchResources = MapToResource(searchResults).ToList();
+            MapToExistingMovies(searchResources);
+            return searchResources;
         }
 
         [HttpGet("studio")]
-        public object SearchStudio([FromQuery] string term)
+        public List<SearchResource> SearchStudio([FromQuery] string term)
         {
             var searchResults = _searchProxy.SearchForNewStudio(term);
-            return MapToResource(searchResults).ToList();
+            var searchResources = MapToResource(searchResults).ToList();
+            MapToExistingStudios(searchResources);
+            return searchResources;
         }
 
         [HttpGet("performer")]
-        public object SearchPerformer([FromQuery] string term)
+        public List<SearchResource> SearchPerformer([FromQuery] string term)
         {
             var searchResults = _searchProxy.SearchForNewPerformer(term);
             return MapToResource(searchResults).ToList();
+        }
+
+        private void MapToExistingMovies(List<SearchResource> searchResources)
+        {
+            var matches = _movieService.FindByForeignIds(searchResources.Select(m => m.ForeignId).ToList());
+            foreach (var s in searchResources)
+            {
+                var match = matches.Where(m => m.ForeignId == s.ForeignId);
+                if (match.Any())
+                {
+                    s.isExisting = true;
+                }
+            }
+        }
+
+        private void MapToExistingStudios(List<SearchResource> searchResources)
+        {
+            var matches = _studioService.FindByForeignIds(searchResources.Select(s => s.ForeignId).ToList());
+            foreach (var s in searchResources)
+            {
+                var match = matches.Where(m => m.ForeignId == s.ForeignId);
+                if (match.Any())
+                {
+                    s.isExisting = true;
+                }
+            }
         }
 
         private IEnumerable<SearchResource> MapToResource(IEnumerable<object> results)
@@ -87,7 +125,7 @@ namespace Whisparr.Api.V3.Search
                     var movie = (Movie)result;
                     var movieResource = movie.ToResource(availDelay);
 
-                    _coverMapper.ConvertToLocalUrls(movieResource.Id, movieResource.Images);
+                    _coverMapper.ConvertToLocalUrls(movieResource.Id, movieResource.Images, movieResource.Added);
 
                     var poster = movie.MovieMetadata.Value.Poster;
                     if (poster != null)

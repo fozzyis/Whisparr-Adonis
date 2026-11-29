@@ -3,16 +3,24 @@ import Language from 'Language/Language';
 import { MovieFile } from 'MovieFile/MovieFile';
 import MovieCredit from 'typings/MovieCredit';
 
-export type MovieMonitor = 'movieOnly' | 'sceneOnly' | 'movieAndScene' | 'none';
+// The shape an import list's `monitor` takes. `MovieAddOptions` used to claim
+// it too -- see the note there.
+export type MovieMonitor = 'monitor' | 'none';
 
 export type MovieStatus =
-  | 'tba'
-  | 'announced'
-  | 'inCinemas'
-  | 'released'
-  | 'deleted';
+  'tba' | 'announced' | 'inCinemas' | 'released' | 'deleted';
 
-export type CoverType = 'poster' | 'fanart' | 'screenshot' | 'clearlogo';
+// Every member of `MediaCoverTypes` (src/NzbDrone.Core/MediaCover/MediaCover.cs),
+// which is what the API serialises. `banner`, `headshot` and `unknown` were
+// missing, and `MovieHeadshot` asks for `headshot`.
+export type CoverType =
+  | 'unknown'
+  | 'poster'
+  | 'banner'
+  | 'fanart'
+  | 'screenshot'
+  | 'headshot'
+  | 'clearlogo';
 
 export interface Image {
   coverType: CoverType;
@@ -45,8 +53,15 @@ export interface AlternativeTitle extends ModelBase {
   title: string;
 }
 
+// What the add flows actually send. The declared shape was `monitor:
+// MovieMonitor`, which no caller has ever produced and whose values do not
+// match the server's `MonitorTypes` either; `getNewMovie`, `getNewPerformer`,
+// `getNewStudio` and the import body all send `monitored`. The server's
+// `AddMovieOptions` has neither -- it reads `SearchForMovie` and defaults
+// `Monitor` -- so the key is inert on the wire. Typed as sent; sending
+// `monitor` instead would be a behaviour change, not a typing fix.
 export interface MovieAddOptions {
-  monitor: MovieMonitor;
+  monitored: boolean;
   searchForMovie: boolean;
 }
 
@@ -55,6 +70,8 @@ interface Movie extends ModelBase {
   tmdbId: number;
   tpdbId: string;
   stashId: string;
+  code: string;
+  certification: string;
   itemType: string;
   added: string;
   addOptions: MovieAddOptions;
@@ -94,6 +111,11 @@ interface Movie extends ModelBase {
   titleSlug: string;
   website: string;
   year: number;
+}
+
+// Added to allow for faster updates to monitored status.  Can be extended in the future
+export interface MoviePatchResource extends ModelBase {
+  monitored: boolean;
 }
 
 export default Movie;

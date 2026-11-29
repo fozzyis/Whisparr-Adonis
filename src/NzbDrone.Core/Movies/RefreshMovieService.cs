@@ -46,6 +46,7 @@ namespace NzbDrone.Core.Movies
         private readonly IAutoTaggingService _autoTaggingService;
         private readonly IRenameMovieFileService _renameMovieFileService;
         private readonly IManageCommandQueue _commandQueueManager;
+        private readonly ICommandResultReporter _commandResultReporter;
         private readonly Logger _logger;
 
         public RefreshMovieService(IProvideMovieInfo movieInfo,
@@ -66,6 +67,7 @@ namespace NzbDrone.Core.Movies
                                     IAutoTaggingService autoTaggingService,
                                     IRenameMovieFileService renameMovieFileService,
                                     IManageCommandQueue commandQueueManager,
+                                    ICommandResultReporter commandResultReporter,
                                     Logger logger)
         {
             _movieInfo = movieInfo;
@@ -86,6 +88,7 @@ namespace NzbDrone.Core.Movies
             _autoTaggingService = autoTaggingService;
             _renameMovieFileService = renameMovieFileService;
             _commandQueueManager = commandQueueManager;
+            _commandResultReporter = commandResultReporter;
             _logger = logger;
         }
 
@@ -167,7 +170,8 @@ namespace NzbDrone.Core.Movies
                     QualityProfileId = movie.QualityProfileId,
                     RootFolderPath = _folderService.GetBestRootFolderPath(movie.Path).GetCleanPath(),
                     Tags = movie.Tags
-                }, true);
+                },
+                true);
 
                 if (newCollection != null)
                 {
@@ -211,6 +215,7 @@ namespace NzbDrone.Core.Movies
             performerInfo.ForEach(p =>
                     {
                         p.Monitored = false;
+                        p.Visibility = PerformerVisibility.Hidden;
                         p.RootFolderPath = _folderService.GetBestRootFolderPath(movie.Path);
                         p.SearchOnAdd = movie.AddOptions?.SearchForMovie ?? false;
                         p.QualityProfileId = movie.QualityProfileId;
@@ -377,13 +382,20 @@ namespace NzbDrone.Core.Movies
                     catch (MovieNotFoundException)
                     {
                         _logger.Error("Movie '{0}' (TMDb {1}) was not found, it may have been removed from The Movie Database.", movie.Title, movie.ForeignId);
+
+                        // Mark the result as indeterminate so it's not marked as a full success,
+                        // but we can still process the remaining movies.
+                        _commandResultReporter.Report(CommandResult.Indeterminate);
                     }
                     catch (Exception e)
                     {
                         _logger.Error(e, "Couldn't refresh info for {0}", movie);
                         UpdateTags(movie, isNew);
                         RescanMovie(movie, isNew, trigger);
-                        throw;
+
+                        // Mark the result as indeterminate so it's not marked as a full success,
+                        // but we can still process the remaining movies.
+                        _commandResultReporter.Report(CommandResult.Indeterminate);
                     }
                 }
             }
@@ -407,7 +419,7 @@ namespace NzbDrone.Core.Movies
                     updatedScenes = _movieInfo.GetChangedScenes(message.LastStartTime.Value);
                 }
 
-                var movieLists = _movieService.AllMovieIds().Chunk(1000);
+                var movieLists = _movieService.AllMovieIdsOrderByLastInfoSync().Chunk(1000);
                 foreach (var movieList in movieLists)
                 {
                     var allMovie = _movieService.GetMovies(movieList).ToList();
@@ -415,10 +427,14 @@ namespace NzbDrone.Core.Movies
                     foreach (var movie in allMovie)
                     {
                         var movieLocal = movie;
-                        if ((updatedMovies.Count == 0 && _checkIfMovieShouldBeRefreshed.ShouldRefresh(movie.MovieMetadata)) ||
-                            updatedMovies.Contains(movie.ForeignId) ||
-                            updatedScenes.Contains(movie.ForeignId) ||
-                            message.Trigger == CommandTrigger.Manual)
+                        var isScene = movie.MovieMetadata.Value.ItemType == ItemType.Scene;
+                        var inChangedList = isScene ? updatedScenes.Contains(movie.ForeignId) : updatedMovies.Contains(movie.ForeignId);
+                        var noChangedList = isScene ? updatedScenes.Count == 0 : updatedMovies.Count == 0;
+                        if ((
+                            noChangedList
+                            && _checkIfMovieShouldBeRefreshed.ShouldRefresh(movie.MovieMetadata))
+                            || inChangedList
+                            || message.Trigger == CommandTrigger.Manual)
                         {
                             try
                             {
@@ -426,7 +442,7 @@ namespace NzbDrone.Core.Movies
                             }
                             catch (MovieNotFoundException)
                             {
-                                _logger.Error("Item '{0}' (ForeignId {1}) was not found, it may have been removed from The Movie Database.", movieLocal.Title, movieLocal.ForeignId);
+                                _logger.Error("Item '{0}' (ForeignId {1}) was not found, it may have been removed from the metadata source.", movieLocal.Title, movieLocal.ForeignId);
                                 continue;
                             }
                             catch (Exception e)
@@ -440,8 +456,6 @@ namespace NzbDrone.Core.Movies
                         else
                         {
                             _logger.Debug("Skipping refresh of movie: {0}", movieLocal.Title);
-                            UpdateTags(movie, false);
-                            RescanMovie(movieLocal, false, trigger);
                         }
                     }
                 }

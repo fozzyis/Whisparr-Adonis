@@ -1,31 +1,37 @@
-import React, { useCallback, useState } from 'react';
-import { useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
+import React, {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ProtocolLabel from 'Activity/Queue/ProtocolLabel';
-import AppState from 'App/State/AppState';
 import Icon from 'Components/Icon';
 import Link from 'Components/Link/Link';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
 import ConfirmModal from 'Components/Modal/ConfirmModal';
-import TableRowCell from 'Components/Table/Cells/TableRowCell';
-import TableRow from 'Components/Table/TableRow';
+import VirtualTableRowCell from 'Components/Table/Cells/VirtualTableRowCell';
 import Popover from 'Components/Tooltip/Popover';
 import Tooltip from 'Components/Tooltip/Tooltip';
 import { icons, kinds, tooltipPositions } from 'Helpers/Props';
 import MovieFormats from 'Movie/MovieFormats';
 import MovieLanguages from 'Movie/MovieLanguages';
 import MovieQuality from 'Movie/MovieQuality';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useMovie } from 'Movie/useMovie';
+import { useImportListExclusionByForeignId } from 'Settings/ImportLists/ImportListExclusions/useImportListExclusions';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import Release from 'typings/Release';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import formatAge from 'Utilities/Number/formatAge';
 import formatBytes from 'Utilities/Number/formatBytes';
 import formatCustomFormatScore from 'Utilities/Number/formatCustomFormatScore';
+import camelCaseToString from 'Utilities/String/camelCaseToString';
 import translate from 'Utilities/String/translate';
 import InteractiveSearchPayload from './InteractiveSearchPayload';
 import OverrideMatchModal from './OverrideMatch/OverrideMatchModal';
 import Peers from './Peers';
-import styles from './InteractiveSearchRow.css';
+import { useGrabRelease } from './useReleases';
+import styles from './InteractiveSearchRow.module.css';
 
 function getDownloadIcon(
   isGrabbing: boolean,
@@ -71,50 +77,32 @@ function getDownloadTooltip(
   return translate('AddToDownloadQueue');
 }
 
-function releaseHistorySelector({ guid }: Release) {
-  return createSelector(
-    (state: AppState) => state.movieHistory.items,
-    (state: AppState) => state.movieBlocklist.items,
-    (movieHistory, movieBlocklist) => {
-      let historyFailedData = null;
-      let blocklistedData = null;
-
-      const historyGrabbedData = movieHistory.find(
-        ({ eventType, data }) =>
-          eventType === 'grabbed' &&
-          data != null &&
-          typeof data === 'object' &&
-          'guid' in data &&
-          (data as { guid?: string }).guid === guid
-      );
-
-      if (historyGrabbedData) {
-        historyFailedData = movieHistory.find(
-          ({ eventType, sourceTitle }) =>
-            eventType === 'downloadFailed' &&
-            sourceTitle === historyGrabbedData.sourceTitle
-        );
-
-        blocklistedData = movieBlocklist.find(
-          (item) => item.sourceTitle === historyGrabbedData.sourceTitle
-        );
-      }
-
-      return {
-        historyGrabbedData,
-        historyFailedData,
-        blocklistedData,
-      };
-    }
+// Whether the searched item is excluded from import lists. Unlike the grab and
+// blocklist state each release carries, this is a fact about the item, not the
+// release, so it marks every row the same way -- an exclusion and a grab are
+// separate decisions that can disagree, and the search is where that shows up.
+//
+// The exclusions table is keyed by foreign ID rather than movie id, hence the
+// hop through the movie. Both requests are already in flight for the search:
+// the modal that opened it reads the same movie, and the exclusion is keyed by
+// a value every row shares.
+function useMovieExclusion(movieId: number) {
+  const { data: movie } = useMovie(movieId);
+  const { data: exclusion } = useImportListExclusionByForeignId(
+    movie?.foreignId
   );
+
+  return exclusion;
 }
 
 interface InteractiveSearchRowProps extends Release {
+  index: number;
+  style: React.CSSProperties;
+  setRowHeight: (index: number, height: number) => void;
   searchPayload: InteractiveSearchPayload;
-  onGrabPress(...args: unknown[]): void;
 }
 
-function InteractiveSearchRow(props: InteractiveSearchRowProps) {
+function InteractiveSearchRow(props: Readonly<InteractiveSearchRowProps>) {
   const {
     guid,
     indexerId,
@@ -130,6 +118,7 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
     seeders,
     leechers,
     quality,
+    history,
     languages,
     customFormatScore,
     customFormats,
@@ -137,26 +126,55 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
     indexerFlags = [],
     rejections = [],
     downloadAllowed,
-    isGrabbing = false,
-    isGrabbed = false,
-    grabError,
+    index,
+    style,
+    setRowHeight,
     searchPayload,
-    onGrabPress,
   } = props;
 
-  const { longDateFormat, timeFormat } = useSelector(
-    createUISettingsSelector()
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // Rows wrap to fit long titles and rejection lists, so the list can't know
+  // their height up front. Each row reports what it actually rendered at.
+  useLayoutEffect(() => {
+    const element = rowRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    const measure = () => setRowHeight(index, element.offsetHeight);
+
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, [index, setRowHeight]);
+
+  // One grab per row. The override modal below is handed this same instance, so
+  // whichever button starts the grab, both report it.
+  const { grabRelease, isGrabbing, isGrabbed, grabError } = useGrabRelease();
+
+  const { longDateFormat, timeFormat, timeZone } = useUiSettingsValues();
+
+  // The server matches a grab to this release and says so on `history`; a
+  // blocklisted release is one the decision engine rejected for it.
+  const isBlocklisted = useMemo(
+    () =>
+      rejections.some((reason) => reason.toLowerCase().includes('blocklisted')),
+    [rejections]
   );
 
-  const { historyGrabbedData, historyFailedData, blocklistedData } =
-    useSelector(releaseHistorySelector(props));
+  const importListExclusion = useMovieExclusion(searchPayload.movieId);
 
   const [isConfirmGrabModalOpen, setIsConfirmGrabModalOpen] = useState(false);
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
 
   const onGrabPressWrapper = useCallback(() => {
     if (downloadAllowed) {
-      onGrabPress({
+      grabRelease({
         guid,
         indexerId,
       });
@@ -169,19 +187,19 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
     guid,
     indexerId,
     downloadAllowed,
-    onGrabPress,
+    grabRelease,
     setIsConfirmGrabModalOpen,
   ]);
 
   const onGrabConfirm = useCallback(() => {
     setIsConfirmGrabModalOpen(false);
 
-    onGrabPress({
+    grabRelease({
       guid,
       indexerId,
       ...searchPayload,
     });
-  }, [guid, indexerId, searchPayload, onGrabPress, setIsConfirmGrabModalOpen]);
+  }, [guid, indexerId, searchPayload, grabRelease, setIsConfirmGrabModalOpen]);
 
   const onGrabCancel = useCallback(() => {
     setIsConfirmGrabModalOpen(false);
@@ -195,41 +213,48 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
     setIsOverrideModalOpen(false);
   }, [setIsOverrideModalOpen]);
 
-  return (
-    <TableRow>
-      <TableRowCell className={styles.protocol}>
-        <ProtocolLabel protocol={protocol} />
-      </TableRowCell>
+  const { height: _height, ...positionStyle } = style;
 
-      <TableRowCell
+  return (
+    <div ref={rowRef} className={styles.row} style={positionStyle}>
+      <VirtualTableRowCell className={styles.protocol}>
+        <ProtocolLabel protocol={protocol} />
+      </VirtualTableRowCell>
+
+      <VirtualTableRowCell
         className={styles.age}
         title={formatDateTime(publishDate, longDateFormat, timeFormat, {
           includeSeconds: true,
+          timeZone,
         })}
       >
         {formatAge(age, ageHours, ageMinutes)}
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell>
+      <VirtualTableRowCell className={styles.title}>
         <div className={styles.titleContent}>
           <Link to={infoUrl} title={title}>
             {title}
           </Link>
         </div>
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.indexer}>{indexer}</TableRowCell>
+      <VirtualTableRowCell className={styles.indexer}>
+        {indexer}
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.history}>
-        {historyGrabbedData?.date && !historyFailedData?.date ? (
+      <VirtualTableRowCell className={styles.history}>
+        {history?.grabbed && !history.failed ? (
           <Tooltip
             anchor={<Icon name={icons.DOWNLOADING} kind={kinds.DEFAULT} />}
             tooltip={translate('GrabbedAt', {
               date: formatDateTime(
-                historyGrabbedData.date,
+                history.grabbed,
                 longDateFormat,
                 timeFormat,
-                { includeSeconds: true }
+                {
+                  includeSeconds: true,
+                }
               ),
             })}
             kind={kinds.INVERSE}
@@ -237,58 +262,70 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
           />
         ) : null}
 
-        {historyFailedData?.date ? (
+        {history?.failed ? (
           <Tooltip
             anchor={<Icon name={icons.DOWNLOADING} kind={kinds.DANGER} />}
             tooltip={translate('FailedAt', {
-              date: formatDateTime(
-                historyFailedData.date,
-                longDateFormat,
-                timeFormat,
-                { includeSeconds: true }
-              ),
+              date: formatDateTime(history.failed, longDateFormat, timeFormat, {
+                includeSeconds: true,
+              }),
             })}
             kind={kinds.INVERSE}
             position={tooltipPositions.LEFT}
           />
         ) : null}
 
-        {blocklistedData?.date ? (
+        {isBlocklisted ? (
           <Icon
-            className={
-              historyGrabbedData || historyFailedData ? styles.blocklist : ''
-            }
+            className={history ? styles.blocklist : ''}
             name={icons.BLOCKLIST}
             kind={kinds.DANGER}
-            title={translate('BlocklistedAt', {
-              date: formatDateTime(
-                blocklistedData.date,
-                longDateFormat,
-                timeFormat,
-                { includeSeconds: true }
-              ),
+            title={
+              history?.failed
+                ? translate('BlocklistedAt', {
+                    date: formatDateTime(
+                      history.failed,
+                      longDateFormat,
+                      timeFormat,
+                      { includeSeconds: true }
+                    ),
+                  })
+                : translate('Blocklisted')
+            }
+          />
+        ) : null}
+
+        {importListExclusion ? (
+          <Icon
+            className={history || isBlocklisted ? styles.exclusion : ''}
+            name={icons.EXCLUDE}
+            kind={kinds.WARNING}
+            title={translate('ExcludedFromImportListsReason', {
+              reason: camelCaseToString(importListExclusion.reason),
             })}
           />
         ) : null}
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.size}>{formatBytes(size)}</TableRowCell>
+      <VirtualTableRowCell className={styles.size}>
+        {formatBytes(size)}
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.peers}>
+      <VirtualTableRowCell className={styles.peers}>
         {protocol === 'torrent' ? (
           <Peers seeders={seeders} leechers={leechers} />
         ) : null}
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.languages}>
+      <VirtualTableRowCell className={styles.languages}>
         <MovieLanguages languages={languages} />
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.quality}>
+      <VirtualTableRowCell className={styles.quality}>
         <MovieQuality quality={quality} showRevision={true} />
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.customFormatScore}>
+      <VirtualTableRowCell className={styles.customFormatScore}>
         <Tooltip
           anchor={formatCustomFormatScore(
             customFormatScore,
@@ -297,9 +334,9 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
           tooltip={<MovieFormats formats={customFormats} />}
           position={tooltipPositions.LEFT}
         />
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.indexerFlags}>
+      <VirtualTableRowCell className={styles.indexerFlags}>
         {indexerFlags.length ? (
           <Popover
             anchor={<Icon name={icons.FLAG} />}
@@ -314,9 +351,9 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
             position={tooltipPositions.LEFT}
           />
         ) : null}
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.rejected}>
+      <VirtualTableRowCell className={styles.rejected}>
         {rejections.length ? (
           <Popover
             anchor={<Icon name={icons.DANGER} kind={kinds.DANGER} />}
@@ -331,9 +368,9 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
             position={tooltipPositions.LEFT}
           />
         ) : null}
-      </TableRowCell>
+      </VirtualTableRowCell>
 
-      <TableRowCell className={styles.download}>
+      <VirtualTableRowCell className={styles.download}>
         <SpinnerIconButton
           name={getDownloadIcon(isGrabbing, isGrabbed, grabError)}
           kind={getDownloadKind(isGrabbed, grabError)}
@@ -361,7 +398,7 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
             />
           </div>
         </Link>
-      </TableRowCell>
+      </VirtualTableRowCell>
 
       <ConfirmModal
         isOpen={isConfirmGrabModalOpen}
@@ -384,9 +421,10 @@ function InteractiveSearchRow(props: InteractiveSearchRowProps) {
         protocol={protocol}
         isGrabbing={isGrabbing}
         grabError={grabError}
+        onGrabRelease={grabRelease}
         onModalClose={onOverrideModalClose}
       />
-    </TableRow>
+    </div>
   );
 }
 

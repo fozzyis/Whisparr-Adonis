@@ -1,12 +1,11 @@
 import React, { useCallback } from 'react';
-import { useSelector } from 'react-redux';
 import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
 import FormLabel from 'Components/Form/FormLabel';
 import { inputTypes } from 'Helpers/Props';
+import { useStudioIndexOption } from 'Studio/Index/studioIndexOptionsStore';
 import { CheckInputChanged } from 'typings/inputs';
 import translate from 'Utilities/String/translate';
-import selectTableOptions from './selectTableOptions';
 
 interface StudioIndexTableOptionsProps {
   onTableOptionChange(...args: unknown[]): unknown;
@@ -15,12 +14,15 @@ interface StudioIndexTableOptionsProps {
 function StudioIndexTableOptions(props: StudioIndexTableOptionsProps) {
   const { onTableOptionChange } = props;
 
-  const tableOptions = useSelector(selectTableOptions);
+  const tableOptions = useStudioIndexOption('tableOptions');
 
-  const { showSearchAction } = tableOptions;
+  const { pageSize } = tableOptions;
 
   const onTableOptionChangeWrapper = useCallback(
-    ({ name, value }: CheckInputChanged) => {
+    ({
+      name,
+      value,
+    }: CheckInputChanged | { name: string; value: number | null }) => {
       onTableOptionChange({
         tableOptions: {
           ...tableOptions,
@@ -33,13 +35,18 @@ function StudioIndexTableOptions(props: StudioIndexTableOptionsProps) {
 
   return (
     <FormGroup>
-      <FormLabel>{translate('ShowSearch')}</FormLabel>
-
+      <FormLabel>{translate('TablePageSize')}</FormLabel>
       <FormInputGroup
-        type={inputTypes.CHECK}
-        name="showSearchAction"
-        value={showSearchAction}
-        helpText={translate('ShowSearchHelpText')}
+        type={inputTypes.NUMBER}
+        name="pageSize"
+        value={pageSize}
+        min={10}
+        max={1000}
+        helpText={translate('TablePageSizeHelpText')}
+        helpTextWarning={translate('TablePageSizeMinMaxHelpText', {
+          min: 10,
+          max: 1000,
+        })}
         onChange={onTableOptionChangeWrapper}
       />
     </FormGroup>

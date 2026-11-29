@@ -1,6 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import AppState from 'App/State/AppState';
+import React, { useCallback } from 'react';
 import Alert from 'Components/Alert';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import FilterMenu from 'Components/Menu/FilterMenu';
@@ -13,152 +11,87 @@ import Table from 'Components/Table/Table';
 import TableBody from 'Components/Table/TableBody';
 import TableOptionsModalWrapper from 'Components/Table/TableOptions/TableOptionsModalWrapper';
 import TablePager from 'Components/Table/TablePager';
-import usePaging from 'Components/Table/usePaging';
-import useCurrentPage from 'Helpers/Hooks/useCurrentPage';
+import { Filter as AppStateFilter } from 'Filters/Filter';
+import { useCustomFiltersList } from 'Filters/useCustomFilters';
 import { align, icons, kinds } from 'Helpers/Props';
-import createMoviesFetchingSelector from 'Movie/createMoviesFetchingSelector';
-import {
-  clearHistory,
-  fetchHistory,
-  gotoHistoryPage,
-  setHistoryFilter,
-  setHistorySort,
-  setHistoryTableOption,
-} from 'Store/Actions/historyActions';
-import { createCustomFiltersSelector } from 'Store/Selectors/createClientSideCollectionSelector';
+import { SortDirection } from 'Helpers/Props/sortDirections';
 import { TableOptionsChangePayload } from 'typings/Table';
-import {
-  registerPagePopulator,
-  unregisterPagePopulator,
-} from 'Utilities/pagePopulator';
 import translate from 'Utilities/String/translate';
 import HistoryFilterModal from './HistoryFilterModal';
+import {
+  setHistoryOption,
+  setHistoryOptions,
+  setHistorySort,
+  useHistoryOptions,
+} from './historyOptionsStore';
 import HistoryRow from './HistoryRow';
+import useHistory, { FILTERS } from './useHistory';
 
-// Add a properly formatted interface for handler props
-interface HistoryHandlerProps {
-  handleFirstPagePress?: () => void;
-  handlePreviousPagePress?: () => void;
-  handleNextPagePress?: () => void;
-  handleLastPagePress?: () => void;
-  handlePageSelect?: (page: number) => void;
-  handleSortPress?: (sortKey: string) => void;
-  handleFilterSelect?: (selectedFilterKey: string | number) => void;
-  handleTableOptionChange?: (payload: TableOptionsChangePayload) => void;
-}
-
-function History(props: Partial<HistoryHandlerProps>) {
-  const requestCurrentPage = useCurrentPage();
+function History() {
+  const { columns, pageSize, selectedFilterKey, sortKey, sortDirection } =
+    useHistoryOptions();
 
   const {
-    isFetching,
-    isPopulated,
-    error,
-    items,
-    columns,
-    selectedFilterKey,
-    filters,
-    sortKey,
-    sortDirection,
-    page,
-    pageSize,
+    records: items,
     totalPages,
     totalRecords,
-  } = useSelector((state: AppState) => state.history);
-
-  const { isMoviesFetching, isMoviesPopulated, moviesError } = useSelector(
-    createMoviesFetchingSelector()
-  );
-  const customFilters = useSelector(createCustomFiltersSelector('history'));
-  const dispatch = useDispatch();
-
-  const isFetchingAny = isFetching || isMoviesFetching;
-  const isAllPopulated = isPopulated && (isMoviesPopulated || !items.length);
-  const hasError = error || moviesError;
-
-  const {
-    handleFirstPagePress: internalFirstPagePress,
-    handlePreviousPagePress: internalPrevPagePress,
-    handleNextPagePress: internalNextPagePress,
-    handleLastPagePress: internalLastPagePress,
-    handlePageSelect: internalPageSelect,
-  } = usePaging({
+    isFetching,
+    isFetched,
+    isLoading,
+    error,
+    refetch,
     page,
-    totalPages,
-    gotoPage: gotoHistoryPage,
-  });
+    goToPage,
+  } = useHistory();
 
-  const {
-    handleFirstPagePress: propFirstPage,
-    handlePreviousPagePress: propPrevPage,
-    handleNextPagePress: propNextPage,
-    handleLastPagePress: propLastPage,
-    handlePageSelect: propPageSelect,
-    handleSortPress: propSort,
-    handleFilterSelect: propFilter,
-    handleTableOptionChange: propTableOption,
-  } = props || {};
-
-  // Use prop handlers if provided, otherwise use internal
-  const firstPageHandler = propFirstPage || internalFirstPagePress;
-  const prevPageHandler = propPrevPage || internalPrevPagePress;
-  const nextPageHandler = propNextPage || internalNextPagePress;
-  const lastPageHandler = propLastPage || internalLastPagePress;
-  const pageSelectHandler = propPageSelect || internalPageSelect;
+  const customFilters = useCustomFiltersList('history');
 
   const handleFilterSelect = useCallback(
     (selectedFilterKey: string | number) => {
-      dispatch(setHistoryFilter({ selectedFilterKey }));
+      setHistoryOption('selectedFilterKey', selectedFilterKey);
+      goToPage(1);
     },
-    [dispatch]
+    [goToPage]
   );
 
   const handleSortPress = useCallback(
-    (sortKey: string) => {
-      dispatch(setHistorySort({ sortKey }));
+    (sortKey: string, sortDirection?: SortDirection) => {
+      setHistorySort({ sortKey, sortDirection });
     },
-    [dispatch]
+    []
   );
 
   const handleTableOptionChange = useCallback(
     (payload: TableOptionsChangePayload) => {
-      dispatch(setHistoryTableOption(payload));
+      setHistoryOptions(payload);
 
       if (payload.pageSize) {
-        dispatch(gotoHistoryPage({ page: 1 }));
+        goToPage(1);
       }
     },
-    [dispatch]
+    [goToPage]
   );
 
-  // Fallback handler assignments must come after their declarations
-  const sortHandler = propSort || handleSortPress;
-  const filterHandler = propFilter || handleFilterSelect;
-  const tableOptionHandler = propTableOption || handleTableOptionChange;
+  const handleRefreshPress = useCallback(() => {
+    goToPage(1);
+    refetch();
+  }, [goToPage, refetch]);
 
-  useEffect(() => {
-    if (requestCurrentPage) {
-      dispatch(fetchHistory());
-    } else {
-      dispatch(gotoHistoryPage({ page: 1 }));
-    }
+  const handleFirstPagePress = useCallback(() => {
+    goToPage(1);
+  }, [goToPage]);
 
-    return () => {
-      dispatch(clearHistory());
-    };
-  }, [requestCurrentPage, dispatch]);
+  const handlePreviousPagePress = useCallback(() => {
+    goToPage(Math.max(page - 1, 1));
+  }, [goToPage, page]);
 
-  useEffect(() => {
-    const repopulate = () => {
-      dispatch(fetchHistory());
-    };
+  const handleNextPagePress = useCallback(() => {
+    goToPage(Math.min(page + 1, totalPages));
+  }, [goToPage, page, totalPages]);
 
-    registerPagePopulator(repopulate);
-
-    return () => {
-      unregisterPagePopulator(repopulate);
-    };
-  }, [dispatch]);
+  const handleLastPagePress = useCallback(() => {
+    goToPage(totalPages);
+  }, [goToPage, totalPages]);
 
   return (
     <PageContent title={translate('History')}>
@@ -168,7 +101,7 @@ function History(props: Partial<HistoryHandlerProps>) {
             label={translate('Refresh')}
             iconName={icons.REFRESH}
             isSpinning={isFetching}
-            onPress={firstPageHandler}
+            onPress={handleRefreshPress}
           />
         </PageToolbarSection>
 
@@ -176,7 +109,7 @@ function History(props: Partial<HistoryHandlerProps>) {
           <TableOptionsModalWrapper
             columns={columns}
             pageSize={pageSize}
-            onTableOptionChange={tableOptionHandler}
+            onTableOptionChange={handleTableOptionChange}
           >
             <PageToolbarButton
               label={translate('Options')}
@@ -187,39 +120,35 @@ function History(props: Partial<HistoryHandlerProps>) {
           <FilterMenu
             alignMenu={align.RIGHT}
             selectedFilterKey={selectedFilterKey}
-            filters={filters}
+            filters={FILTERS as unknown as AppStateFilter[]}
             customFilters={customFilters}
             filterModalConnectorComponent={HistoryFilterModal}
-            onFilterSelect={filterHandler}
+            filterModalConnectorComponentProps={{ sectionItems: items }}
+            onFilterSelect={handleFilterSelect}
           />
         </PageToolbarSection>
       </PageToolbar>
 
       <PageContentBody>
-        {isFetchingAny && !isAllPopulated ? <LoadingIndicator /> : null}
+        {isLoading && !isFetched ? <LoadingIndicator /> : null}
 
-        {!isFetchingAny && hasError ? (
+        {!isLoading && !!error ? (
           <Alert kind={kinds.DANGER}>{translate('HistoryLoadError')}</Alert>
         ) : null}
 
-        {
-          // If history isPopulated and it's empty show no history found and don't
-          // wait for the movies to populate because they are never coming.
+        {isFetched && !error && !items.length ? (
+          <Alert kind={kinds.INFO}>{translate('NoHistoryFound')}</Alert>
+        ) : null}
 
-          isPopulated && !hasError && !items.length ? (
-            <Alert kind={kinds.INFO}>{translate('NoHistoryFound')}</Alert>
-          ) : null
-        }
-
-        {isAllPopulated && !hasError && items.length ? (
+        {isFetched && !error && !!items.length ? (
           <div>
             <Table
               columns={columns}
               pageSize={pageSize}
               sortKey={sortKey}
               sortDirection={sortDirection}
-              onTableOptionChange={tableOptionHandler}
-              onSortPress={sortHandler}
+              onTableOptionChange={handleTableOptionChange}
+              onSortPress={handleSortPress}
             >
               <TableBody>
                 {items.map((item) => {
@@ -235,11 +164,11 @@ function History(props: Partial<HistoryHandlerProps>) {
               totalPages={totalPages}
               totalRecords={totalRecords}
               isFetching={isFetching}
-              onFirstPagePress={firstPageHandler}
-              onPreviousPagePress={prevPageHandler}
-              onNextPagePress={nextPageHandler}
-              onLastPagePress={lastPageHandler}
-              onPageSelect={pageSelectHandler}
+              onFirstPagePress={handleFirstPagePress}
+              onPreviousPagePress={handlePreviousPagePress}
+              onNextPagePress={handleNextPagePress}
+              onLastPagePress={handleLastPagePress}
+              onPageSelect={goToPage}
             />
           </div>
         ) : null}

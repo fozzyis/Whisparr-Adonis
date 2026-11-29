@@ -2,7 +2,7 @@ import classNames from 'classnames';
 import React, { useCallback, useState } from 'react';
 import { InputOnChange } from 'typings/inputs';
 import KeyValueListInputItem from './KeyValueListInputItem';
-import styles from './KeyValueListInput.css';
+import styles from './KeyValueListInput.module.css';
 
 interface KeyValue {
   key: string;
@@ -29,7 +29,7 @@ function KeyValueListInput({
   keyPlaceholder,
   valuePlaceholder,
   onChange,
-}: KeyValueListInputProps): JSX.Element {
+}: KeyValueListInputProps): React.JSX.Element {
   const [isFocused, setIsFocused] = useState(false);
 
   const handleItemChange = useCallback(
@@ -65,6 +65,7 @@ function KeyValueListInput({
       if (v.key || v.value) {
         acc.push(v);
       }
+
       return acc;
     }, []);
 

@@ -11,6 +11,7 @@ using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Download.Clients.FreeboxDownload.Responses;
 using NzbDrone.Core.Localization;
 using NzbDrone.Core.MediaFiles.TorrentInfo;
+using NzbDrone.Core.Organizer;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.RemotePathMappings;
 
@@ -51,12 +52,10 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
             {
                 var outputPath = new OsPath(torrent.DecodedDownloadDirectory);
 
-                if (Settings.DestinationDirectory.IsNotNullOrWhiteSpace())
+                if (Settings.DestinationDirectory.IsNotNullOrWhiteSpace() &&
+                    !new OsPath(Settings.DestinationDirectory).Contains(outputPath))
                 {
-                    if (!new OsPath(Settings.DestinationDirectory).Contains(outputPath))
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 if (Settings.Category.IsNotNullOrWhiteSpace())
@@ -130,7 +129,7 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
         protected override string AddFromMagnetLink(RemoteMovie remoteMovie, string hash, string magnetLink)
         {
             return _proxy.AddTaskFromUrl(magnetLink,
-                                         GetDownloadDirectory().EncodeBase64(),
+                                         GetDownloadDirectory(remoteMovie).EncodeBase64(),
                                          ToBePaused(),
                                          ToBeQueuedFirst(remoteMovie),
                                          GetSeedRatio(remoteMovie),
@@ -141,7 +140,7 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
         {
             return _proxy.AddTaskFromFile(filename,
                                           fileContent,
-                                          GetDownloadDirectory().EncodeBase64(),
+                                          GetDownloadDirectory(remoteMovie).EncodeBase64(),
                                           ToBePaused(),
                                           ToBeQueuedFirst(remoteMovie),
                                           GetSeedRatio(remoteMovie),
@@ -159,7 +158,7 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
 
             return new DownloadClientInfo
             {
-                IsLocalhost = Settings.Host == "127.0.0.1" || Settings.Host == "::1" || Settings.Host == "localhost",
+                IsLocalhost = Settings.Host.IsLocalhostAddress(),
                 OutputRootFolders = new List<OsPath> { _remotePathMappingService.RemapRemoteToLocal(Settings.Host, new OsPath(destDir)) }
             };
         }
@@ -186,18 +185,28 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
             }
         }
 
-        private string GetDownloadDirectory()
+        private string GetDownloadDirectory(RemoteMovie remoteMovie = null)
         {
+            string destDir;
+
             if (Settings.DestinationDirectory.IsNotNullOrWhiteSpace())
             {
-                return Settings.DestinationDirectory.TrimEnd('/');
+                destDir = Settings.DestinationDirectory.TrimEnd('/');
+            }
+            else
+            {
+                destDir = _proxy.GetDownloadConfiguration(Settings).DecodedDownloadDirectory.TrimEnd('/');
+
+                if (Settings.Category.IsNotNullOrWhiteSpace())
+                {
+                    destDir = $"{destDir}/{Settings.Category}";
+                }
             }
 
-            var destDir = _proxy.GetDownloadConfiguration(Settings).DecodedDownloadDirectory.TrimEnd('/');
-
-            if (Settings.Category.IsNotNullOrWhiteSpace())
+            if (remoteMovie?.Release?.Title.IsNotNullOrWhiteSpace() ?? false)
             {
-                destDir = $"{destDir}/{Settings.Category}";
+                var folderName = FileNameBuilder.CleanFileName(remoteMovie.Release.Title);
+                destDir = $"{destDir}/{folderName}";
             }
 
             return destDir;
@@ -221,7 +230,7 @@ namespace NzbDrone.Core.Download.Clients.FreeboxDownload
             return false;
         }
 
-        private double? GetSeedRatio(RemoteMovie remoteMovie)
+        private static double? GetSeedRatio(RemoteMovie remoteMovie)
         {
             if (remoteMovie.SeedConfiguration == null || remoteMovie.SeedConfiguration.Ratio == null)
             {

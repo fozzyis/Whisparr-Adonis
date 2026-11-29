@@ -5,11 +5,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
+using NzbDrone.Common.Extensions;
 using Whisparr.Http.Extensions;
 using Whisparr.Http.Frontend.Mappers;
 
 namespace Whisparr.Http.Frontend
 {
+    // Kept out of the API document: every action here serves the frontend, not API data. Index
+    // also has two routes, and the empty one produced a path parameter no validator accepted.
+    [ApiExplorerSettings(IgnoreApi = true)]
     [Authorize(Policy="UI")]
     [ApiController]
     public class StaticResourceController : Controller
@@ -54,7 +58,9 @@ namespace Whisparr.Http.Frontend
 
             if (mapper != null)
             {
-                var result = await mapper.GetResponse(path);
+                var result = mapper is ViteDevMapper viteDevMapper
+                    ? await viteDevMapper.GetResponse(path, Request.QueryString.Value).ConfigureAwait(false)
+                    : await mapper.GetResponse(path).ConfigureAwait(false);
 
                 if (result != null)
                 {
@@ -69,7 +75,7 @@ namespace Whisparr.Http.Frontend
                 return NotFound();
             }
 
-            _logger.Warn("Couldn't find handler for {0}", path);
+            _logger.Warn("Couldn't find handler for {0}", path.ForLog());
 
             return NotFound();
         }

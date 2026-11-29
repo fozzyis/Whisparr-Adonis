@@ -1,6 +1,5 @@
 import classNames from 'classnames';
 import React, { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
 import { useSelect } from 'App/SelectContext';
 import IconButton from 'Components/Link/IconButton';
 import Column from 'Components/Table/Column';
@@ -11,37 +10,45 @@ import VirtualTableSelectAllHeaderCell from 'Components/Table/VirtualTableSelect
 import { icons } from 'Helpers/Props';
 import { SortDirection } from 'Helpers/Props/sortDirections';
 import {
-  setStudioSort,
-  setStudioTableOption,
-} from 'Store/Actions/studioActions';
+  setStudioIndexSort,
+  setStudioIndexTableOption,
+  StudioIndexOptions,
+} from 'Studio/Index/studioIndexOptionsStore';
 import { CheckInputChanged } from 'typings/inputs';
+import translate from 'Utilities/String/translate';
 import StudioIndexTableOptions from './StudioIndexTableOptions';
-import styles from './StudioIndexTableHeader.css';
+import styles from './StudioIndexTableHeader.module.css';
 
 interface StudioIndexTableHeaderProps {
   columns: Column[];
   sortKey?: string;
   sortDirection?: SortDirection;
   isSelectMode: boolean;
+  onSortPress?: (name: string, sortDirection?: SortDirection) => void;
 }
 
 function StudioIndexTableHeader(props: StudioIndexTableHeaderProps) {
-  const { columns, sortKey, sortDirection, isSelectMode } = props;
-  const dispatch = useDispatch();
+  const { columns, sortKey, sortDirection, isSelectMode, onSortPress } = props;
   const [selectState, selectDispatch] = useSelect();
 
-  const onSortPress = useCallback(
+  const handleSortPress = useCallback(
     (value: string) => {
-      dispatch(setStudioSort({ sortKey: value }));
+      if (onSortPress) {
+        onSortPress(value);
+      } else {
+        setStudioIndexSort(value);
+      }
     },
-    [dispatch]
+    [onSortPress]
   );
 
   const onTableOptionChange = useCallback(
-    (payload: unknown) => {
-      dispatch(setStudioTableOption(payload));
+    (
+      payload: Partial<Pick<StudioIndexOptions, 'columns' | 'tableOptions'>>
+    ) => {
+      setStudioIndexTableOption(payload);
     },
-    [dispatch]
+    []
   );
 
   const onSelectAllChange = useCallback(
@@ -83,7 +90,10 @@ function StudioIndexTableHeader(props: StudioIndexTableHeaderProps) {
                 optionsComponent={StudioIndexTableOptions}
                 onTableOptionChange={onTableOptionChange}
               >
-                <IconButton name={icons.ADVANCED_SETTINGS} />
+                <IconButton
+                  name={icons.ADVANCED_SETTINGS}
+                  aria-label={translate('TableOptionsButton')}
+                />
               </TableOptionsModalWrapper>
             </VirtualTableHeaderCell>
           );
@@ -101,7 +111,7 @@ function StudioIndexTableHeader(props: StudioIndexTableHeaderProps) {
             sortKey={sortKey}
             sortDirection={sortDirection}
             isSortable={isSortable}
-            onSortPress={onSortPress}
+            onSortPress={handleSortPress}
           >
             {typeof label === 'function' ? label() : label}
           </VirtualTableHeaderCell>

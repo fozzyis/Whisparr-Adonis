@@ -1,17 +1,19 @@
 ﻿using System.IO;
 using System.Text.RegularExpressions;
+using FluentValidation;
 using FluentValidation.Validators;
+using NzbDrone.Common;
 using NzbDrone.Common.Disk;
 using NzbDrone.Common.EnvironmentInfo;
 
 namespace NzbDrone.Core.Validation.Paths
 {
-    public class MappedNetworkDriveValidator : PropertyValidator
+    public class MappedNetworkDriveValidator<T> : PropertyValidator<T, string>
     {
         private readonly IRuntimeInfo _runtimeInfo;
         private readonly IDiskProvider _diskProvider;
 
-        private static readonly Regex DriveRegex = new Regex(@"[a-z]\:\\", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex DriveRegex = new Regex(@"[a-z]\:\\", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexDefaults.Timeout);
 
         public MappedNetworkDriveValidator(IRuntimeInfo runtimeInfo, IDiskProvider diskProvider)
         {
@@ -19,11 +21,13 @@ namespace NzbDrone.Core.Validation.Paths
             _diskProvider = diskProvider;
         }
 
-        protected override string GetDefaultMessageTemplate() => "Mapped Network Drive and Windows Service";
+        public override string Name => "MappedNetworkDriveValidator";
 
-        protected override bool IsValid(PropertyValidatorContext context)
+        protected override string GetDefaultMessageTemplate(string errorCode) => "Mapped Network Drive and Windows Service";
+
+        public override bool IsValid(ValidationContext<T> context, string value)
         {
-            if (context.PropertyValue == null)
+            if (value == null)
             {
                 return false;
             }
@@ -38,7 +42,7 @@ namespace NzbDrone.Core.Validation.Paths
                 return true;
             }
 
-            var path = context.PropertyValue.ToString();
+            var path = value;
 
             if (!DriveRegex.IsMatch(path))
             {

@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import TextTruncate from 'react-text-truncate';
-import AppState from 'App/State/AppState';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import IconButton from 'Components/Link/IconButton';
 import Link from 'Components/Link/Link';
@@ -11,33 +12,33 @@ import Popover from 'Components/Tooltip/Popover';
 import { icons } from 'Helpers/Props';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
 import MovieIndexPosterSelect from 'Movie/Index/Select/MovieIndexPosterSelect';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import DeleteSceneModal from 'Scene/Delete/DeleteSceneModal';
 import SceneDetailsLinks from 'Scene/Details/SceneDetailsLinks';
 import SceneIndexProgressBar from 'Scene/Index/ProgressBar/SceneIndexProgressBar';
 import ScenePoster from 'Scene/ScenePoster';
-import { executeCommand } from 'Store/Actions/commandActions';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
 import dimensions from 'Styles/Variables/dimensions';
 import fonts from 'Styles/Variables/fonts';
 import translate from 'Utilities/String/translate';
-import createSceneIndexItemSelector from '../createSceneIndexItemSelector';
+import { useSceneIndexOption } from '../sceneIndexOptionsStore';
 import SceneIndexOverviewInfo from './SceneIndexOverviewInfo';
-import selectOverviewOptions from './selectOverviewOptions';
-import styles from './SceneIndexOverview.css';
+import styles from './SceneIndexOverview.module.css';
 
-const columnPadding = parseInt(dimensions.movieIndexColumnPadding);
-const columnPaddingSmallScreen = parseInt(
-  dimensions.movieIndexColumnPaddingSmallScreen
+const columnPadding = Number.parseInt(dimensions.movieIndexColumnPadding, 10);
+const columnPaddingSmallScreen = Number.parseInt(
+  dimensions.movieIndexColumnPaddingSmallScreen,
+  10
 );
-const defaultFontSize = parseInt(fonts.defaultFontSize);
-const lineHeight = parseFloat(fonts.lineHeight);
+const defaultFontSize = Number.parseInt(fonts.defaultFontSize, 10);
+const lineHeight = Number.parseFloat(fonts.lineHeight);
 
 // Hardcoded height beased on line-height of 32 + bottom margin of 10.
 // Less side-effecty than using react-measure.
-const titleRowHeight = 42;
+export const TITLE_ROW_HEIGHT = 42;
 
 interface SceneIndexOverviewProps {
-  sceneId: number;
+  scene: Movie;
   sortKey: string;
   posterWidth: number;
   posterHeight: number;
@@ -46,9 +47,9 @@ interface SceneIndexOverviewProps {
   isSmallScreen: boolean;
 }
 
-function SceneIndexOverview(props: SceneIndexOverviewProps) {
+function SceneIndexOverview(props: Readonly<SceneIndexOverviewProps>) {
   const {
-    sceneId,
+    scene,
     sortKey,
     posterWidth,
     posterHeight,
@@ -57,14 +58,25 @@ function SceneIndexOverview(props: SceneIndexOverviewProps) {
     isSmallScreen,
   } = props;
 
-  const safeForWorkMode = useSelector(
-    (state: AppState) => state.settings.safeForWorkMode
+  const sceneId = scene.id;
+
+  const safeForWorkMode = useSafeForWorkMode();
+
+  const qualityProfile = useQualityProfile(scene.qualityProfileId);
+
+  const executingCommands = useExecutingCommands();
+
+  const isRefreshingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === sceneId
   );
 
-  const { scene, qualityProfile, isRefreshingScene, isSearchingScene } =
-    useSelector(createSceneIndexItemSelector(props.sceneId));
+  const isSearchingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === sceneId
+  );
 
-  const overviewOptions = useSelector(selectOverviewOptions);
+  const overviewOptions = useSceneIndexOption('overviewOptions');
 
   const {
     title,
@@ -83,27 +95,23 @@ function SceneIndexOverview(props: SceneIndexOverviewProps) {
 
   const { sizeOnDisk = 0 } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [isEditSceneModalOpen, setIsEditSceneModalOpen] = useState(false);
   const [isDeleteSceneModalOpen, setIsDeleteSceneModalOpen] = useState(false);
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onEditScenePress = useCallback(() => {
     setIsEditSceneModalOpen(true);
@@ -136,7 +144,7 @@ function SceneIndexOverview(props: SceneIndexOverviewProps) {
     return rowHeight - padding;
   }, [rowHeight, isSmallScreen]);
 
-  const overviewHeight = contentHeight - titleRowHeight;
+  const overviewHeight = contentHeight - TITLE_ROW_HEIGHT;
 
   return (
     <div>
@@ -153,6 +161,7 @@ function SceneIndexOverview(props: SceneIndexOverviewProps) {
                 lazy={false}
                 overflow={true}
                 safeForWorkMode={safeForWorkMode}
+                title={title}
               />
             </Link>
           </div>
@@ -237,14 +246,14 @@ function SceneIndexOverview(props: SceneIndexOverviewProps) {
 
       <EditMovieModal
         isOpen={isEditSceneModalOpen}
-        movieId={sceneId}
+        movie={scene}
         onModalClose={onEditSceneModalClose}
         onDeleteMoviePress={onDeleteScenePress}
       />
 
       <DeleteSceneModal
         isOpen={isDeleteSceneModalOpen}
-        sceneId={sceneId}
+        scene={scene}
         onModalClose={onDeleteSceneModalClose}
       />
     </div>

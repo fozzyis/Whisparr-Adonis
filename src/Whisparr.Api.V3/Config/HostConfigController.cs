@@ -4,6 +4,7 @@ using System.Reflection;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Common.Network;
 using NzbDrone.Core.Authentication;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Update;
@@ -18,6 +19,8 @@ namespace Whisparr.Api.V3.Config
     [V3ApiController("config/host")]
     public class HostConfigController : RestController<HostConfigResource>
     {
+        private const string PrivateValue = "********";
+
         private readonly IConfigFileProvider _configFileProvider;
         private readonly IConfigService _configService;
         private readonly IUserService _userService;
@@ -25,7 +28,7 @@ namespace Whisparr.Api.V3.Config
         public HostConfigController(IConfigFileProvider configFileProvider,
                                     IConfigService configService,
                                     IUserService userService,
-                                    FileExistsValidator fileExistsValidator)
+                                    FileExistsValidator<HostConfigResource> fileExistsValidator)
         {
             _configFileProvider = configFileProvider;
             _configService = configService;
@@ -37,7 +40,19 @@ namespace Whisparr.Api.V3.Config
 
             SharedValidator.RuleFor(c => c.Port).ValidPort();
 
+            SharedValidator.RuleFor(c => c.AllowedHosts).NotNull();
+
+            SharedValidator.RuleFor(c => c.AllowedHosts)
+                           .Must(h => AllowedHostsParser.Parse(h).Any())
+                           .When(c => c.AuthenticationRequired != AuthenticationRequiredType.Enabled)
+                           .WithMessage("Allowed Hosts is required when 'Authentication Required' is not 'Enabled'");
+
+            SharedValidator.RuleFor(c => c.AllowedHosts)
+                           .ValidHosts()
+                           .When(c => c.AllowedHosts.IsNotNullOrWhiteSpace());
+
             SharedValidator.RuleFor(c => c.UrlBase).ValidUrlBase();
+            SharedValidator.RuleFor(c => c.TrustedNetworks).ValidIpNetworks();
             SharedValidator.RuleFor(c => c.InstanceName).ContainsWhisparr().When(c => c.InstanceName.IsNotNullOrWhiteSpace());
 
             SharedValidator.RuleFor(c => c.Username).NotEmpty().When(c => c.AuthenticationMethod == AuthenticationType.Forms);
@@ -60,7 +75,7 @@ namespace Whisparr.Api.V3.Config
                 .NotEmpty()
                 .IsValidPath()
                 .SetValidator(fileExistsValidator)
-                .IsValidCertificate()
+                .IsValidCertificate(p => p == PrivateValue ? _configFileProvider.SslCertPassword : p)
                 .When(c => c.EnableSsl);
 
             SharedValidator.RuleFor(c => c.LogSizeLimit).InclusiveBetween(1, 10);
@@ -68,26 +83,20 @@ namespace Whisparr.Api.V3.Config
             SharedValidator.RuleFor(c => c.Branch).NotEmpty().WithMessage("Branch name is required, 'master' is the default");
             SharedValidator.RuleFor(c => c.UpdateScriptPath).IsValidPath().When(c => c.UpdateMechanism == UpdateMechanism.Script);
 
+            SharedValidator.RuleFor(c => c.BackupFolder).ContainsNoPathTraversal();
             SharedValidator.RuleFor(c => c.BackupFolder).IsValidPath().When(c => Path.IsPathRooted(c.BackupFolder));
             SharedValidator.RuleFor(c => c.BackupInterval).InclusiveBetween(1, 7);
             SharedValidator.RuleFor(c => c.BackupRetention).InclusiveBetween(1, 90);
         }
 
-        private bool IsMatchingPassword(HostConfigResource resource)
+        private static bool IsMatchingPassword(HostConfigResource resource)
         {
-            var user = _userService.FindUser();
-
-            if (user != null && user.Password == resource.Password)
+            if (resource.Password == PrivateValue)
             {
                 return true;
             }
 
-            if (resource.Password == resource.PasswordConfirmation)
-            {
-                return true;
-            }
-
-            return false;
+            return resource.Password == resource.PasswordConfirmation;
         }
 
         protected override HostConfigResource GetResourceById(int id)
@@ -104,8 +113,12 @@ namespace Whisparr.Api.V3.Config
             var user = _userService.FindUser();
 
             resource.Username = user?.Username ?? string.Empty;
-            resource.Password = user?.Password ?? string.Empty;
+            resource.Password = user?.Password.IsNotNullOrWhiteSpace() == true ? PrivateValue : string.Empty;
             resource.PasswordConfirmation = string.Empty;
+
+            // Prevent secrets from being exposed
+            resource.SslCertPassword = resource.SslCertPassword.IsNullOrWhiteSpace() ? string.Empty : PrivateValue;
+            resource.ProxyPassword = resource.ProxyPassword.IsNullOrWhiteSpace() ? string.Empty : PrivateValue;
 
             return resource;
         }
@@ -114,16 +127,28 @@ namespace Whisparr.Api.V3.Config
         [Consumes("application/json")]
         public ActionResult<HostConfigResource> SaveHostConfig([FromBody] HostConfigResource resource)
         {
+            resource.TrustedNetworks = IPNetworkParser.NormalizeList(resource.TrustedNetworks);
+
             var dictionary = resource.GetType()
                                      .GetProperties(BindingFlags.Instance | BindingFlags.Public)
                                      .ToDictionary(prop => prop.Name, prop => prop.GetValue(resource, null));
+
+            if (resource.SslCertPassword == PrivateValue)
+            {
+                dictionary["SslCertPassword"] = _configFileProvider.SslCertPassword;
+            }
+
+            if (resource.ProxyPassword == PrivateValue)
+            {
+                dictionary["ProxyPassword"] = _configService.ProxyPassword;
+            }
 
             _configFileProvider.SaveConfigDictionary(dictionary);
             _configService.SaveConfigDictionary(dictionary);
 
             if (resource.Username.IsNotNullOrWhiteSpace() && resource.Password.IsNotNullOrWhiteSpace())
             {
-                _userService.Upsert(resource.Username, resource.Password);
+                _userService.Upsert(resource.Username, resource.Password == PrivateValue ? null : resource.Password);
             }
 
             return Accepted(resource.Id);

@@ -1,6 +1,5 @@
 import classNames from 'classnames';
 import React, { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
 import { useSelect } from 'App/SelectContext';
 import IconButton from 'Components/Link/IconButton';
 import Column from 'Components/Table/Column';
@@ -10,13 +9,15 @@ import VirtualTableHeaderCell from 'Components/Table/VirtualTableHeaderCell';
 import VirtualTableSelectAllHeaderCell from 'Components/Table/VirtualTableSelectAllHeaderCell';
 import { icons } from 'Helpers/Props';
 import { SortDirection } from 'Helpers/Props/sortDirections';
-import {
-  setSceneSort,
-  setSceneTableOption,
-} from 'Store/Actions/sceneIndexActions';
 import { CheckInputChanged } from 'typings/inputs';
+import translate from 'Utilities/String/translate';
+import {
+  SceneIndexTableOptions as SceneIndexTableOptionsState,
+  setSceneIndexSort,
+  setSceneIndexTableOption,
+} from '../sceneIndexOptionsStore';
 import SceneIndexTableOptions from './SceneIndexTableOptions';
-import styles from './SceneIndexTableHeader.css';
+import styles from './SceneIndexTableHeader.module.css';
 
 interface SceneIndexTableHeaderProps {
   columns: Column[];
@@ -27,21 +28,20 @@ interface SceneIndexTableHeaderProps {
 
 function SceneIndexTableHeader(props: SceneIndexTableHeaderProps) {
   const { columns, sortKey, sortDirection, isSelectMode } = props;
-  const dispatch = useDispatch();
   const [selectState, selectDispatch] = useSelect();
 
-  const onSortPress = useCallback(
-    (value: string) => {
-      dispatch(setSceneSort({ sortKey: value }));
-    },
-    [dispatch]
-  );
+  const onSortPress = useCallback((value: string) => {
+    setSceneIndexSort(value);
+  }, []);
 
   const onTableOptionChange = useCallback(
-    (payload: unknown) => {
-      dispatch(setSceneTableOption(payload));
+    (payload: {
+      columns?: Column[];
+      tableOptions?: SceneIndexTableOptionsState;
+    }) => {
+      setSceneIndexTableOption(payload);
     },
-    [dispatch]
+    []
   );
 
   const onSelectAllChange = useCallback(
@@ -66,7 +66,7 @@ function SceneIndexTableHeader(props: SceneIndexTableHeaderProps) {
       {columns.map((column) => {
         const { name, label, isSortable, isVisible } = column;
 
-        if (!isVisible) {
+        if (!isVisible || name === 'select') {
           return null;
         }
 
@@ -83,7 +83,10 @@ function SceneIndexTableHeader(props: SceneIndexTableHeaderProps) {
                 optionsComponent={SceneIndexTableOptions}
                 onTableOptionChange={onTableOptionChange}
               >
-                <IconButton name={icons.ADVANCED_SETTINGS} />
+                <IconButton
+                  name={icons.ADVANCED_SETTINGS}
+                  aria-label={translate('TableOptionsButton')}
+                />
               </TableOptionsModalWrapper>
             </VirtualTableHeaderCell>
           );

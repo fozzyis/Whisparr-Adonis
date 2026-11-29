@@ -3,16 +3,20 @@ import {
   autoUpdate,
   flip,
   FloatingArrow,
+  FloatingFocusManager,
   FloatingPortal,
   offset,
   Placement,
   safePolygon,
   shift,
+  size,
   useClick,
   useDismiss,
   useFloating,
+  useFocus,
   useHover,
   useInteractions,
+  useRole,
 } from '@floating-ui/react';
 import classNames from 'classnames';
 import React, { useRef, useState } from 'react';
@@ -20,23 +24,32 @@ import { useThemeColor } from 'Helpers/Hooks/useTheme';
 import { kinds } from 'Helpers/Props';
 import { Kind } from 'Helpers/Props/kinds';
 import { isMobile } from 'Utilities/browser';
-import styles from './Tooltip.css';
+import styles from './Tooltip.module.css';
+
+const VIEWPORT_PADDING = 10;
 
 export interface TooltipProps {
+  accessibleLabel?: string;
   className?: string;
   bodyClassName?: string;
   anchor: React.ReactNode;
   tooltip: string | React.ReactNode;
+  contentRole?: 'dialog' | 'tooltip';
+  isAnchorFocusable?: boolean;
   kind?: Extract<Kind, 'default' | 'inverse'>;
   position?: Placement;
   canFlip?: boolean;
 }
-function Tooltip(props: TooltipProps) {
+
+function Tooltip(props: Readonly<TooltipProps>) {
   const {
+    accessibleLabel,
     className,
     bodyClassName = styles.body,
     anchor,
     tooltip,
+    contentRole = 'tooltip',
+    isAnchorFocusable = true,
     kind = kinds.DEFAULT,
     position,
     canFlip = true,
@@ -53,15 +66,27 @@ function Tooltip(props: TooltipProps) {
 
   const { refs, context, floatingStyles } = useFloating({
     middleware: [
+      offset({ mainAxis: 10 }),
+      flip({
+        crossAxis: canFlip ? 'alignment' : false,
+        mainAxis: canFlip,
+        fallbackAxisSideDirection: 'start',
+      }),
+      shift({ padding: VIEWPORT_PADDING }),
+      // Cap the tooltip to the space left in the viewport, so a long one
+      // scrolls inside itself instead of running off a phone screen.
+      size({
+        padding: VIEWPORT_PADDING,
+        apply({ availableWidth, availableHeight, elements }) {
+          Object.assign(elements.floating.style, {
+            maxWidth: `${Math.max(0, availableWidth)}px`,
+            maxHeight: `${Math.max(0, availableHeight)}px`,
+          });
+        },
+      }),
       arrow({
         element: arrowRef,
       }),
-      flip({
-        crossAxis: canFlip,
-        mainAxis: canFlip,
-      }),
-      offset({ mainAxis: 10 }),
-      shift(),
     ],
     open: isOpen,
     placement: position,
@@ -70,41 +95,66 @@ function Tooltip(props: TooltipProps) {
   });
 
   const click = useClick(context, {
-    enabled: isMobile(),
+    enabled: isMobile() || contentRole === 'dialog',
   });
   const dismiss = useDismiss(context);
+  const focus = useFocus(context, {
+    enabled: contentRole === 'tooltip',
+  });
   const hover = useHover(context, {
     handleClose: safePolygon(),
   });
+  const role = useRole(context, { role: contentRole });
 
   const { getReferenceProps, getFloatingProps } = useInteractions([
     click,
     dismiss,
+    focus,
     hover,
+    role,
   ]);
+
+  const floatingContent = (
+    <div
+      ref={refs.setFloating}
+      className={styles.tooltipContainer}
+      style={floatingStyles}
+      {...getFloatingProps()}
+    >
+      <FloatingArrow ref={arrowRef} context={context} fill={arrowColor} />
+      <div className={classNames(styles.tooltip, styles[kind])}>
+        <div className={bodyClassName}>{tooltip}</div>
+      </div>
+    </div>
+  );
 
   return (
     <>
       <span
         ref={refs.setReference}
-        {...getReferenceProps()}
-        className={className}
+        {...getReferenceProps({
+          'aria-label': accessibleLabel,
+          role: contentRole === 'dialog' ? 'button' : undefined,
+          tabIndex: isAnchorFocusable ? 0 : undefined,
+        })}
+        className={classNames(styles.reference, className)}
       >
         {anchor}
       </span>
       {isOpen ? (
         <FloatingPortal id="portal-root">
-          <div
-            ref={refs.setFloating}
-            className={styles.tooltipContainer}
-            style={floatingStyles}
-            {...getFloatingProps()}
-          >
-            <FloatingArrow ref={arrowRef} context={context} fill={arrowColor} />
-            <div className={classNames(styles.tooltip, styles[kind])}>
-              <div className={bodyClassName}>{tooltip}</div>
-            </div>
-          </div>
+          {contentRole === 'dialog' ? (
+            <FloatingFocusManager
+              context={context}
+              initialFocus={-1}
+              modal={false}
+              order={['reference', 'content']}
+            >
+              {floatingContent}
+            </FloatingFocusManager>
+          ) : (
+            floatingContent
+          )}
         </FloatingPortal>
       ) : null}
     </>

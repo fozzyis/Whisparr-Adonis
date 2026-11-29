@@ -11,7 +11,7 @@ import formatDateTime from 'Utilities/Date/formatDateTime';
 import getRelativeDate from 'Utilities/Date/getRelativeDate';
 import formatBytes from 'Utilities/Number/formatBytes';
 import translate from 'Utilities/String/translate';
-import styles from './MovieIndexPosterInfo.css';
+import styles from './MovieIndexPosterInfo.module.css';
 
 interface MovieIndexPosterInfoProps {
   studio?: string;
@@ -114,14 +114,16 @@ function MovieIndexPosterInfo(props: MovieIndexPosterInfoProps) {
           longDateFormat
         )}`}
       >
-        <Icon name={icons.CALENDAR} />{' '}
-        {getRelativeDate({
-          date: releaseDate,
-          shortDateFormat,
-          showRelativeDates,
-          timeFormat,
-          timeForToday: false,
-        })}
+        <Icon name={icons.CALENDAR} />
+        <span>
+          {getRelativeDate({
+            date: releaseDate,
+            shortDateFormat,
+            showRelativeDates,
+            timeFormat,
+            timeForToday: false,
+          })}
+        </span>
       </div>
     );
   }
@@ -155,7 +157,8 @@ function MovieIndexPosterInfo(props: MovieIndexPosterInfoProps) {
   if (sortKey === 'sizeOnDisk') {
     return (
       <div className={styles.info} title={translate('SizeOnDisk')}>
-        {formatBytes(sizeOnDisk)}
+        <Icon name={icons.DRIVE} />
+        <span>{formatBytes(sizeOnDisk)}</span>
       </div>
     );
   }

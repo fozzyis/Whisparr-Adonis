@@ -140,11 +140,6 @@ namespace NzbDrone.Core.Notifications.Telegram
                 {
                     links.Add(new TelegramLink("IMDb", $"https://www.imdb.com/title/{movie.ImdbId}"));
                 }
-
-                if (linkType == MetadataLinkType.Trakt && movie.TmdbId > 0)
-                {
-                    links.Add(new TelegramLink("Trakt", $"https://trakt.tv/search/tmdb/{movie.TmdbId}?id_type=movie"));
-                }
             }
 
             return links;

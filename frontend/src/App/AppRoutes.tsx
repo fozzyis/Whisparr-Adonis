@@ -1,185 +1,174 @@
 import React from 'react';
-import { Redirect, Route } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import Blocklist from 'Activity/Blocklist/Blocklist';
-import HistoryConnector from 'Activity/History/HistoryConnector';
+import History from 'Activity/History/History';
 import Queue from 'Activity/Queue/Queue';
-import AddNewMovieConnector from 'AddMovie/AddNewMovie/AddNewMovieConnector';
-import AddNewPerformerConnector from 'AddMovie/AddNewMovie/AddNewPerformerConnector';
-import AddNewSceneConnector from 'AddMovie/AddNewMovie/AddNewSceneConnector';
-import AddNewStudioConnector from 'AddMovie/AddNewMovie/AddNewStudioConnector';
+import AddNewMovie from 'AddMovie/AddNewMovie/AddNewMovie';
+import AddNewScene from 'AddMovie/AddNewMovie/AddNewScene';
 import ImportMovies from 'AddMovie/ImportMovie/ImportMovies';
 import CalendarPage from 'Calendar/CalendarPage';
-import CollectionConnector from 'Collection/CollectionConnector';
+import Collection from 'Collection/Collection';
 import NotFound from 'Components/NotFound';
-import Switch from 'Components/Router/Switch';
-import MovieDetailsPageConnector from 'Movie/Details/MovieDetailsPageConnector';
+import MovieDetails from 'Movie/Details/MovieDetails';
 import MovieIndex from 'Movie/Index/MovieIndex';
+import AddNewPerformer from 'Performer/AddPerformer/AddNewPerformer';
 import PerformerDetails from 'Performer/Details/PerformerDetails';
 import PerformerIndex from 'Performer/Index/PerformerIndex';
 import SceneIndex from 'Scene/Index/SceneIndex';
+import LibrarySearch from 'Search/LibrarySearch';
 import CustomFormatSettingsPage from 'Settings/CustomFormats/CustomFormatSettingsPage';
-import DownloadClientSettingsConnector from 'Settings/DownloadClients/DownloadClientSettingsConnector';
-import GeneralSettingsConnector from 'Settings/General/GeneralSettingsConnector';
+import DownloadClientSettings from 'Settings/DownloadClients/DownloadClientSettings';
+import GeneralSettings from 'Settings/General/GeneralSettings';
 import ImportListSettings from 'Settings/ImportLists/ImportListSettings';
 import IndexerSettings from 'Settings/Indexers/IndexerSettings';
 import MediaManagement from 'Settings/MediaManagement/MediaManagement';
 import MetadataSettings from 'Settings/Metadata/MetadataSettings';
 import NotificationSettings from 'Settings/Notifications/NotificationSettings';
 import Profiles from 'Settings/Profiles/Profiles';
-import QualityConnector from 'Settings/Quality/QualityConnector';
+import Quality from 'Settings/Quality/Quality';
 import Settings from 'Settings/Settings';
 import TagSettings from 'Settings/Tags/TagSettings';
-import UISettingsConnector from 'Settings/UI/UISettingsConnector';
-import StudioDetailsPageConnector from 'Studio/Details/StudioDetailsPageConnector';
+import UISettings from 'Settings/UI/UISettings';
+import Statistics from 'Statistics/Statistics';
+import AddNewStudio from 'Studio/AddNewStudio/AddNewStudio';
+import StudioDetails from 'Studio/Details/StudioDetails';
 import StudioIndex from 'Studio/Index/StudioIndex';
-import BackupsConnector from 'System/Backup/BackupsConnector';
-import LogsTableConnector from 'System/Events/LogsTableConnector';
+import Backups from 'System/Backup/Backups';
+import LogsTable from 'System/Events/LogsTable';
 import Logs from 'System/Logs/Logs';
 import Status from 'System/Status/Status';
 import Tasks from 'System/Tasks/Tasks';
 import Updates from 'System/Updates/Updates';
 import UnmappedFilesTableConnector from 'UnmappedFiles/UnmappedFilesTableConnector';
-import getPathWithUrlBase from 'Utilities/getPathWithUrlBase';
 import CutoffUnmet from 'Wanted/CutoffUnmet/CutoffUnmet';
 import Missing from 'Wanted/Missing/Missing';
 
-function RedirectWithUrlBase() {
-  return <Redirect to={getPathWithUrlBase('/')} />;
-}
-
 function AppRoutes() {
   return (
-    <Switch>
+    <Routes>
       {/*
         Movies
       */}
 
-      <Route exact={true} path="/" component={SceneIndex} />
+      <Route path="/" element={<SceneIndex />} />
 
-      {window.Whisparr.urlBase && (
-        <Route
-          exact={true}
-          path="/"
-          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-          // @ts-ignore
-          addUrlBase={false}
-          render={RedirectWithUrlBase}
-        />
-      )}
+      <Route path="/movies" element={<MovieIndex />} />
 
-      <Route path="/movies" component={MovieIndex} />
+      <Route path="/collections" element={<Collection />} />
 
-      <Route path="/collections" component={CollectionConnector} />
+      <Route path="/scenes" element={<SceneIndex />} />
 
-      <Route path="/scenes" component={SceneIndex} />
+      <Route path="/performers" element={<PerformerIndex />} />
 
-      <Route path="/performers" component={PerformerIndex} />
+      <Route path="/studios" element={<StudioIndex />} />
 
-      <Route path="/studios" component={StudioIndex} />
+      <Route path="/search" element={<LibrarySearch />} />
 
-      <Route path="/add/new/movie" component={AddNewMovieConnector} />
+      <Route path="/add/new/movie" element={<AddNewMovie />} />
 
-      <Route path="/add/new/scene" component={AddNewSceneConnector} />
+      <Route path="/add/new/scene" element={<AddNewScene />} />
 
-      <Route path="/add/new/studio" component={AddNewStudioConnector} />
+      <Route path="/add/new/studio" element={<AddNewStudio />} />
 
-      <Route path="/add/new/performer" component={AddNewPerformerConnector} />
+      <Route path="/add/new/performer" element={<AddNewPerformer />} />
 
-      <Route path="/add/import" component={ImportMovies} />
+      <Route path="/add/import/*" element={<ImportMovies />} />
 
-      <Route path="/movie/:titleSlug" component={MovieDetailsPageConnector} />
+      <Route path="/movie/:id" element={<MovieDetails />} />
 
       <Route
         path="/performer/:performerForeignId"
-        component={PerformerDetails}
+        element={<PerformerDetails />}
       />
 
-      <Route path="/studio/:foreignId" component={StudioDetailsPageConnector} />
+      <Route path="/studio/:studioForeignId" element={<StudioDetails />} />
 
-      <Route path="/unmapped" component={UnmappedFilesTableConnector} />
+      <Route path="/unmapped" element={<UnmappedFilesTableConnector />} />
 
       {/*
         Calendar
       */}
 
-      <Route path="/calendar" component={CalendarPage} />
+      <Route path="/calendar" element={<CalendarPage />} />
+
+      <Route path="/statistics" element={<Statistics />} />
 
       {/*
         Activity
       */}
 
-      <Route path="/activity/history" component={HistoryConnector} />
+      <Route path="/activity/history" element={<History />} />
 
-      <Route path="/activity/queue" component={Queue} />
+      <Route path="/activity/queue" element={<Queue />} />
 
-      <Route path="/activity/blocklist" component={Blocklist} />
+      <Route path="/activity/blocklist" element={<Blocklist />} />
 
       {/*
         Wanted
       */}
 
-      <Route path="/wanted/missing" component={Missing} />
+      <Route path="/wanted/missing" element={<Missing />} />
 
-      <Route path="/wanted/cutoffunmet" component={CutoffUnmet} />
+      <Route path="/wanted/cutoffunmet" element={<CutoffUnmet />} />
 
       {/*
         Settings
       */}
 
-      <Route exact={true} path="/settings" component={Settings} />
+      <Route path="/settings" element={<Settings />} />
 
-      <Route path="/settings/mediamanagement" component={MediaManagement} />
+      <Route path="/settings/mediamanagement" element={<MediaManagement />} />
 
-      <Route path="/settings/profiles" component={Profiles} />
+      <Route path="/settings/profiles" element={<Profiles />} />
 
-      <Route path="/settings/quality" component={QualityConnector} />
+      <Route path="/settings/quality" element={<Quality />} />
 
       <Route
         path="/settings/customformats"
-        component={CustomFormatSettingsPage}
+        element={<CustomFormatSettingsPage />}
       />
 
-      <Route path="/settings/indexers" component={IndexerSettings} />
+      <Route path="/settings/indexers" element={<IndexerSettings />} />
 
       <Route
         path="/settings/downloadclients"
-        component={DownloadClientSettingsConnector}
+        element={<DownloadClientSettings />}
       />
 
-      <Route path="/settings/importlists" component={ImportListSettings} />
+      <Route path="/settings/importlists" element={<ImportListSettings />} />
 
-      <Route path="/settings/connect" component={NotificationSettings} />
+      <Route path="/settings/connect" element={<NotificationSettings />} />
 
-      <Route path="/settings/metadata" component={MetadataSettings} />
+      <Route path="/settings/metadata" element={<MetadataSettings />} />
 
-      <Route path="/settings/tags" component={TagSettings} />
+      <Route path="/settings/tags" element={<TagSettings />} />
 
-      <Route path="/settings/general" component={GeneralSettingsConnector} />
+      <Route path="/settings/general" element={<GeneralSettings />} />
 
-      <Route path="/settings/ui" component={UISettingsConnector} />
+      <Route path="/settings/ui" element={<UISettings />} />
 
       {/*
         System
       */}
 
-      <Route path="/system/status" component={Status} />
+      <Route path="/system/status" element={<Status />} />
 
-      <Route path="/system/tasks" component={Tasks} />
+      <Route path="/system/tasks" element={<Tasks />} />
 
-      <Route path="/system/backup" component={BackupsConnector} />
+      <Route path="/system/backup" element={<Backups />} />
 
-      <Route path="/system/updates" component={Updates} />
+      <Route path="/system/updates" element={<Updates />} />
 
-      <Route path="/system/events" component={LogsTableConnector} />
+      <Route path="/system/events" element={<LogsTable />} />
 
-      <Route path="/system/logs/files" component={Logs} />
+      <Route path="/system/logs/files/*" element={<Logs />} />
 
       {/*
         Not Found
       */}
 
-      <Route path="*" component={NotFound} />
-    </Switch>
+      <Route path="*" element={<NotFound />} />
+    </Routes>
   );
 }
 

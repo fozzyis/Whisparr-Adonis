@@ -1,10 +1,9 @@
 import React from 'react';
-import { useSelector } from 'react-redux';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import getRelativeDate from 'Utilities/Date/getRelativeDate';
 import TableRowCell from './TableRowCell';
-import styles from './RelativeDateCell.css';
+import styles from './RelativeDateCell.module.css';
 
 interface RelativeDateCellProps {
   className?: string;
@@ -27,8 +26,13 @@ function RelativeDateCell(props: RelativeDateCellProps) {
     ...otherProps
   } = props;
 
-  const { showRelativeDates, shortDateFormat, longDateFormat, timeFormat } =
-    useSelector(createUISettingsSelector());
+  const {
+    showRelativeDates,
+    shortDateFormat,
+    longDateFormat,
+    timeFormat,
+    timeZone,
+  } = useUiSettingsValues();
 
   if (!date) {
     return <Component className={className} {...otherProps} />;
@@ -40,6 +44,7 @@ function RelativeDateCell(props: RelativeDateCellProps) {
       title={formatDateTime(date, longDateFormat, timeFormat, {
         includeSeconds,
         includeRelativeDay: !showRelativeDates,
+        timeZone,
       })}
       {...otherProps}
     >
@@ -48,6 +53,7 @@ function RelativeDateCell(props: RelativeDateCellProps) {
         shortDateFormat,
         showRelativeDates,
         timeFormat,
+        timeZone,
         includeSeconds,
         includeTime,
         timeForToday,

@@ -1,26 +1,25 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import Modal from 'Components/Modal/Modal';
-import EditStudioModalContentConnector from './EditStudioModalContentConnector';
+import EditStudioModalContent, {
+  EditStudioModalContentProps,
+} from './EditStudioModalContent';
 
-interface EditStudioModalProps {
+interface EditStudioModalProps extends EditStudioModalContentProps {
   isOpen: boolean;
-  onModalClose: () => void;
-  studioId?: number;
-  // Accepts any additional props for the content connector
-  [key: string]: unknown;
 }
 
 function EditStudioModal({
   isOpen,
   onModalClose,
   ...otherProps
-}: EditStudioModalProps) {
+}: Readonly<EditStudioModalProps>) {
+  const handleModalClose = useCallback(() => {
+    onModalClose();
+  }, [onModalClose]);
+
   return (
-    <Modal isOpen={isOpen} onModalClose={onModalClose}>
-      <EditStudioModalContentConnector
-        {...otherProps}
-        onModalClose={onModalClose}
-      />
+    <Modal isOpen={isOpen} onModalClose={handleModalClose}>
+      <EditStudioModalContent {...otherProps} onModalClose={handleModalClose} />
     </Modal>
   );
 }

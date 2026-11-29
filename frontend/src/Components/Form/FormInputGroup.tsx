@@ -53,7 +53,7 @@ import TagSelectInput, { TagSelectInputProps } from './Tag/TagSelectInput';
 import TextTagInput, { TextTagInputProps } from './Tag/TextTagInput';
 import TextArea, { TextAreaProps } from './TextArea';
 import TextInput, { TextInputProps } from './TextInput';
-import styles from './FormInputGroup.css';
+import styles from './FormInputGroup.module.css';
 
 const componentMap: Record<InputType, ElementType> = {
   autoComplete: AutoCompleteInput,
@@ -92,65 +92,67 @@ const componentMap: Record<InputType, ElementType> = {
 type PickProps<V, C extends InputType> = C extends 'text'
   ? TextInputProps
   : C extends 'autoComplete'
-  ? AutoCompleteInputProps
-  : C extends 'availabilitySelect'
-  ? AvailabilitySelectInputProps
-  : C extends 'captcha'
-  ? CaptchaInputProps
-  : C extends 'check'
-  ? CheckInputProps
-  : C extends 'date'
-  ? TextInputProps
-  : C extends 'device'
-  ? DeviceInputProps
-  : C extends 'downloadClientSelect'
-  ? DownloadClientSelectInputProps
-  : C extends 'dynamicSelect'
-  ? ProviderOptionSelectInputProps
-  : C extends 'file'
-  ? TextInputProps
-  : C extends 'float'
-  ? TextInputProps
-  : C extends 'indexerFlagsSelect'
-  ? IndexerFlagsSelectInputProps
-  : C extends 'indexerSelect'
-  ? IndexerSelectInputProps
-  : C extends 'keyValueList'
-  ? KeyValueListInputProps
-  : C extends 'languageSelect'
-  ? LanguageSelectInputProps
-  : C extends 'monitorMoviesSelect'
-  ? MonitorMoviesSelectInputProps
-  : C extends 'movieTag'
-  ? MovieTagInputProps<V>
-  : C extends 'number'
-  ? NumberInputProps
-  : C extends 'oauth'
-  ? OAuthInputProps
-  : C extends 'password'
-  ? TextInputProps
-  : C extends 'path'
-  ? PathInputProps
-  : C extends 'qualityProfileSelect'
-  ? QualityProfileSelectInputProps
-  : C extends 'rootFolderSelect'
-  ? RootFolderSelectInputProps
-  : C extends 'select'
-  ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    EnhancedSelectInputProps<V, EnhancedSelectInputValue<V>>
-  : C extends 'tag'
-  ? MovieTagInputProps<V>
-  : C extends 'tagSelect'
-  ? TagSelectInputProps
-  : C extends 'text'
-  ? TextInputProps
-  : C extends 'textArea'
-  ? TextAreaProps
-  : C extends 'textTag'
-  ? TextTagInputProps
-  : C extends 'umask'
-  ? UMaskInputProps
-  : never;
+    ? AutoCompleteInputProps
+    : C extends 'availabilitySelect'
+      ? AvailabilitySelectInputProps
+      : C extends 'captcha'
+        ? CaptchaInputProps
+        : C extends 'check'
+          ? CheckInputProps
+          : C extends 'date'
+            ? TextInputProps
+            : C extends 'device'
+              ? DeviceInputProps
+              : C extends 'downloadClientSelect'
+                ? DownloadClientSelectInputProps
+                : C extends 'dynamicSelect'
+                  ? ProviderOptionSelectInputProps
+                  : C extends 'file'
+                    ? TextInputProps
+                    : C extends 'float'
+                      ? TextInputProps
+                      : C extends 'indexerFlagsSelect'
+                        ? IndexerFlagsSelectInputProps
+                        : C extends 'indexerSelect'
+                          ? IndexerSelectInputProps
+                          : C extends 'keyValueList'
+                            ? KeyValueListInputProps
+                            : C extends 'languageSelect'
+                              ? LanguageSelectInputProps
+                              : C extends 'monitorMoviesSelect'
+                                ? MonitorMoviesSelectInputProps
+                                : C extends 'movieTag'
+                                  ? MovieTagInputProps<V>
+                                  : C extends 'number'
+                                    ? NumberInputProps
+                                    : C extends 'oauth'
+                                      ? OAuthInputProps
+                                      : C extends 'password'
+                                        ? TextInputProps
+                                        : C extends 'path'
+                                          ? PathInputProps
+                                          : C extends 'qualityProfileSelect'
+                                            ? QualityProfileSelectInputProps
+                                            : C extends 'rootFolderSelect'
+                                              ? RootFolderSelectInputProps
+                                              : C extends 'select'
+                                                ? EnhancedSelectInputProps<
+                                                    V,
+                                                    EnhancedSelectInputValue<V>
+                                                  >
+                                                : C extends 'tag'
+                                                  ? MovieTagInputProps<V>
+                                                  : C extends 'tagSelect'
+                                                    ? TagSelectInputProps
+                                                    : C extends 'text'
+                                                      ? TextInputProps
+                                                      : C extends 'textArea'
+                                                        ? TextAreaProps
+                                                        : C extends 'textTag'
+                                                          ? TextTagInputProps
+                                                          : C extends 'umask'
+                                                            ? UMaskInputProps
+                                                            : never;
 
 export interface FormInputGroupValues<T> {
   key: T;
@@ -232,7 +234,7 @@ function FormInputGroup<T, C extends InputType>(
           {unit && (
             <div
               className={
-                type === inputTypes.NUMBER
+                type === inputTypes.NUMBER || type === inputTypes.FLOAT
                   ? styles.inputUnitNumber
                   : styles.inputUnit
               }

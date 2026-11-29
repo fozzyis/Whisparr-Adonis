@@ -25,13 +25,15 @@ namespace NzbDrone.Core.Download.TrackedDownloads
         TrackedDownload TrackDownload(DownloadClientDefinition downloadClient, DownloadClientItem downloadItem);
         List<TrackedDownload> GetTrackedDownloads();
         void UpdateTrackable(List<TrackedDownload> trackedDownloads);
+        void StopTrackingMissing(int downloadClientId, List<string> downloadIds);
     }
 
     public class TrackedDownloadService : ITrackedDownloadService,
+                                          IHandle<MovieGrabbedEvent>,
                                           IHandle<MovieAddedEvent>,
-                                          IHandle<MovieEditedEvent>,
-                                          IHandle<MoviesBulkEditedEvent>,
-                                          IHandle<MoviesDeletedEvent>
+                                          IHandleAsync<MovieEditedEvent>,
+                                          IHandleAsync<MoviesBulkEditedEvent>,
+                                          IHandleAsync<MoviesDeletedEvent>
     {
         private readonly IParsingService _parsingService;
         private readonly IHistoryService _historyService;
@@ -117,19 +119,6 @@ namespace NzbDrone.Core.Download.TrackedDownloads
 
             try
             {
-                var historyItems = _historyService.FindByDownloadId(downloadItem.DownloadId)
-                    .OrderByDescending(h => h.Date)
-                    .ToList();
-
-                var parsedMovieInfo = Parser.Parser.ParseMovieTitle(trackedDownload.DownloadItem.Title);
-
-                if (parsedMovieInfo != null)
-                {
-                    trackedDownload.RemoteMovie = _parsingService.Map(parsedMovieInfo, "", 0, null);
-
-                    _aggregationService.Augment(trackedDownload.RemoteMovie);
-                }
-
                 var downloadHistory = _downloadHistoryService.GetLatestDownloadHistoryItem(downloadItem.DownloadId);
 
                 if (downloadHistory != null)
@@ -137,6 +126,21 @@ namespace NzbDrone.Core.Download.TrackedDownloads
                     var state = GetStateFromHistory(downloadHistory.EventType);
                     trackedDownload.State = state;
                 }
+
+                var parsedMovieInfo = Parser.Parser.ParseMovieTitle(trackedDownload.DownloadItem.Title);
+
+                if (parsedMovieInfo != null)
+                {
+                    trackedDownload.RemoteMovie = downloadHistory is { EventType: DownloadHistoryEventType.DownloadImported }
+                        ? _parsingService.Map(parsedMovieInfo, downloadHistory.MovieId)
+                        : _parsingService.Map(parsedMovieInfo, "", 0, null);
+
+                    _aggregationService.Augment(trackedDownload.RemoteMovie);
+                }
+
+                var historyItems = _historyService.FindByDownloadId(downloadItem.DownloadId)
+                    .OrderByDescending(h => h.Date)
+                    .ToList();
 
                 if (historyItems.Any())
                 {
@@ -198,7 +202,8 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             catch (Exception e)
             {
                 _logger.Debug(e, "Failed to find movie for " + downloadItem.Title);
-                return null;
+
+                trackedDownload.Warn("Unable to parse movie from title");
             }
 
             LogItemChange(trackedDownload, existingItem?.DownloadItem, trackedDownload.DownloadItem);
@@ -219,6 +224,17 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             foreach (var trackedDownload in untrackable)
             {
                 trackedDownload.IsTrackable = false;
+            }
+        }
+
+        public void StopTrackingMissing(int downloadClientId, List<string> downloadIds)
+        {
+            var present = downloadIds.ToHashSet();
+            var missing = GetTrackedDownloads().Where(t => t.DownloadClient == downloadClientId && !present.Contains(t.DownloadItem.DownloadId));
+
+            foreach (var trackedDownload in missing)
+            {
+                _cache.Remove(trackedDownload.DownloadItem.DownloadId);
             }
         }
 
@@ -264,6 +280,25 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             }
         }
 
+        public void Handle(MovieGrabbedEvent message)
+        {
+            if (message.DownloadId.IsNullOrWhiteSpace())
+            {
+                return;
+            }
+
+            var trackedDownload = Find(message.DownloadId);
+
+            // A finished download being grabbed again is a fresh attempt, so drop the old
+            // tracking rather than letting its terminal state suppress the new import.
+            if (trackedDownload is { State: TrackedDownloadState.Imported or
+                                            TrackedDownloadState.Failed or
+                                            TrackedDownloadState.Ignored })
+            {
+                _cache.Remove(message.DownloadId);
+            }
+        }
+
         public void Handle(MovieAddedEvent message)
         {
             var cachedItems = _cache.Values
@@ -280,12 +315,15 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             }
         }
 
-        public void Handle(MovieEditedEvent message)
+        public void HandleAsync(MovieEditedEvent message)
         {
+            if (message == null || message.Movie == null)
+            {
+                return;
+            }
+
             var cachedItems = _cache.Values
-                .Where(t =>
-                    t.RemoteMovie?.Movie != null &&
-                    (t.RemoteMovie.Movie.Id == message.Movie?.Id || t.RemoteMovie.Movie.TmdbId == message.Movie?.TmdbId))
+                .Where(t => MovieMatches(t.RemoteMovie?.Movie, message.Movie))
                 .ToList();
 
             if (cachedItems.Any())
@@ -296,12 +334,15 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             }
         }
 
-        public void Handle(MoviesBulkEditedEvent message)
+        public void HandleAsync(MoviesBulkEditedEvent message)
         {
+            if (message == null || message.Movies == null || !message.Movies.Any())
+            {
+                return;
+            }
+
             var cachedItems = _cache.Values
-                .Where(t =>
-                    t.RemoteMovie?.Movie != null &&
-                    message.Movies.Any(m => m.Id == t.RemoteMovie.Movie.Id || m.TmdbId == t.RemoteMovie.Movie.TmdbId))
+                .Where(t => message.Movies.Any(m => MovieMatches(t.RemoteMovie?.Movie, m)))
                 .ToList();
 
             if (cachedItems.Any())
@@ -312,12 +353,15 @@ namespace NzbDrone.Core.Download.TrackedDownloads
             }
         }
 
-        public void Handle(MoviesDeletedEvent message)
+        public void HandleAsync(MoviesDeletedEvent message)
         {
+            if (message == null || message.Movies == null || !message.Movies.Any())
+            {
+                return;
+            }
+
             var cachedItems = _cache.Values
-                .Where(t =>
-                    t.RemoteMovie?.Movie != null &&
-                    message.Movies.Any(m => m.Id == t.RemoteMovie.Movie.Id || m.TmdbId == t.RemoteMovie.Movie.TmdbId))
+                .Where(t => message.Movies.Any(m => MovieMatches(t.RemoteMovie?.Movie, m)))
                 .ToList();
 
             if (cachedItems.Any())
@@ -326,6 +370,17 @@ namespace NzbDrone.Core.Download.TrackedDownloads
 
                 _eventAggregator.PublishEvent(new TrackedDownloadRefreshedEvent(GetTrackedDownloads()));
             }
+        }
+
+        private static bool MovieMatches(Movie cachedMovie, Movie messageMovie)
+        {
+            if (cachedMovie == null || messageMovie == null)
+            {
+                return false;
+            }
+
+            return cachedMovie.Id == messageMovie.Id ||
+                   (messageMovie.TmdbId != 0 && cachedMovie.TmdbId == messageMovie.TmdbId);
         }
     }
 }

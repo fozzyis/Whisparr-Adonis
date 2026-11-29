@@ -1,48 +1,44 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useSelect } from 'App/SelectContext';
-import AppState from 'App/State/AppState';
 import SpinnerButton from 'Components/Link/SpinnerButton';
 import PageContentFooter from 'Components/Page/PageContentFooter';
 import { kinds } from 'Helpers/Props';
-import { savePerformerEditor } from 'Store/Actions/performerActions';
-import { fetchRootFolders } from 'Store/Actions/rootFolderActions';
+import Performer from 'Performer/Performer';
 import translate from 'Utilities/String/translate';
 import getSelectedIds from 'Utilities/Table/getSelectedIds';
-import DeletePerformerModal from './Delete/DeletePerformerModal';
+import { DeletePerformerModal } from './Delete/DeletePerformerModal';
+import { useDeletePerformerModalFooterHandler } from './Delete/useDeletePerformerModalFooterHandler';
 import EditPerformersModal from './Edit/EditPerformersModal';
+import { useEditPerformersMutation } from './Edit/useEditPerformersModalMutation';
 import TagsModal from './Tags/TagsModal';
-import styles from './PerformerIndexSelectFooter.css';
+import styles from './PerformerIndexSelectFooter.module.css';
 
+// Mirrors what `EditPerformersModalContent` builds. `moviesMonitored` was
+// missing here and only survived because the modal types its callback as
+// `object`; the key was reaching the request all along.
 interface SavePayload {
   monitored?: boolean;
+  moviesMonitored?: boolean;
   qualityProfileId?: number;
   rootFolderPath?: string;
-  moveFiles?: boolean;
+  searchOnAdd?: boolean;
+  afterDate?: string;
 }
 
-const sceneEditorSelector = createSelector(
-  (state: AppState) => state.performers,
-  (performers) => {
-    const { isSaving } = performers;
+interface PerformerIndexSelectFooterProps {
+  items: Performer[];
+}
 
-    return {
-      isSaving,
-    };
-  }
-);
-
-function PerformerIndexSelectFooter() {
-  const { isSaving } = useSelector(sceneEditorSelector);
-
-  const dispatch = useDispatch();
+function PerformerIndexSelectFooter({
+  items,
+}: Readonly<PerformerIndexSelectFooterProps>) {
+  // `/performer/editor` serves both buttons, but they spin independently, so
+  // each gets its own mutation rather than sharing one `isPending`.
+  const editMutation = useEditPerformersMutation();
+  const tagsMutation = useEditPerformersMutation();
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isTagsModalOpen, setIsTagsModalOpen] = useState(false);
-  const [isSavingPerformers, setIsSavingPerformers] = useState(false);
-  const [isSavingTags, setIsSavingTags] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [isPerformerModalOpen, setIsPerformerModalOpen] = useState(false);
 
   const [selectState] = useSelect();
@@ -64,17 +60,14 @@ function PerformerIndexSelectFooter() {
 
   const onSavePress = useCallback(
     (payload: SavePayload) => {
-      setIsSavingPerformers(true);
       setIsEditModalOpen(false);
 
-      dispatch(
-        savePerformerEditor({
-          ...payload,
-          performerIds,
-        })
-      );
+      editMutation.mutate({
+        performerIds,
+        ...payload,
+      });
     },
-    [performerIds, dispatch]
+    [performerIds, editMutation]
   );
 
   const onTagsPress = useCallback(() => {
@@ -87,56 +80,31 @@ function PerformerIndexSelectFooter() {
 
   const onApplyTagsPress = useCallback(
     (tags: number[], applyTags: string) => {
-      setIsSavingTags(true);
       setIsTagsModalOpen(false);
 
-      dispatch(
-        savePerformerEditor({
-          performerIds,
-          tags,
-          applyTags,
-        })
-      );
+      tagsMutation.mutate({
+        performerIds,
+        tags,
+        applyTags: applyTags as 'add' | 'remove' | 'replace',
+      });
     },
-    [performerIds, dispatch]
+    [performerIds, tagsMutation]
   );
-
-  const onDeletePress = useCallback(() => {
-    setIsPerformerModalOpen(true);
-  }, [setIsPerformerModalOpen]);
 
   const onDeleteModalClose = useCallback(() => {
     setIsPerformerModalOpen(false);
   }, []);
 
-  const onDeleteConfirm = useCallback(
-    (options: { addListExclusion: boolean; deleteFiles: boolean }) => {
-      setIsDeleting(true);
-      setIsPerformerModalOpen(false);
+  const onDeleteSelectedPress = useCallback(() => {
+    setIsPerformerModalOpen(true);
+  }, []);
 
-      dispatch(
-        savePerformerEditor({
-          performerIds,
-          delete: true,
-          addListExclusion: options.addListExclusion,
-          deleteFiles: options.deleteFiles,
-        })
-      );
-    },
-    [performerIds, dispatch]
-  );
-
-  useEffect(() => {
-    if (!isSaving) {
-      setIsSavingPerformers(false);
-      setIsSavingTags(false);
-      setIsDeleting(false);
-    }
-  }, [isSaving]);
-
-  useEffect(() => {
-    dispatch(fetchRootFolders());
-  }, [dispatch]);
+  // Handler for when delete is confirmed in modal
+  const { onDeletePress, isPending: isDeletePending } =
+    useDeletePerformerModalFooterHandler({
+      performerIds,
+      onModalClose: onDeleteModalClose,
+    });
 
   const anySelected = selectedCount > 0;
 
@@ -145,7 +113,7 @@ function PerformerIndexSelectFooter() {
       <div className={styles.buttons}>
         <div className={styles.actionButtons}>
           <SpinnerButton
-            isSpinning={isSaving && isSavingPerformers}
+            isSpinning={editMutation.isPending}
             isDisabled={!anySelected}
             onPress={onEditPress}
           >
@@ -153,7 +121,7 @@ function PerformerIndexSelectFooter() {
           </SpinnerButton>
 
           <SpinnerButton
-            isSpinning={isSaving && isSavingTags}
+            isSpinning={tagsMutation.isPending}
             isDisabled={!anySelected}
             onPress={onTagsPress}
           >
@@ -161,10 +129,10 @@ function PerformerIndexSelectFooter() {
           </SpinnerButton>
 
           <SpinnerButton
-            isSpinning={isSaving && isDeleting}
+            isSpinning={isDeletePending}
             isDisabled={!anySelected}
             kind={kinds.DANGER}
-            onPress={onDeletePress}
+            onPress={onDeleteSelectedPress}
           >
             {translate('Delete')}
           </SpinnerButton>
@@ -185,6 +153,7 @@ function PerformerIndexSelectFooter() {
       <TagsModal
         isOpen={isTagsModalOpen}
         performerIds={performerIds}
+        items={items}
         onApplyTagsPress={onApplyTagsPress}
         onModalClose={onTagsModalClose}
       />
@@ -192,7 +161,7 @@ function PerformerIndexSelectFooter() {
       <DeletePerformerModal
         isOpen={isPerformerModalOpen}
         performerIds={performerIds}
-        onDeletePress={onDeleteConfirm}
+        onDeletePress={onDeletePress}
         onModalClose={onDeleteModalClose}
       />
     </PageContentFooter>
