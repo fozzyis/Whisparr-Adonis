@@ -36,7 +36,8 @@ namespace NzbDrone.Core.Parser
                                                             (?<sdtv>SDTV)|
                                                             (?<tvrip>TVRip)
                                                             )(?:\b|$|[ .])",
-                                                            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace, TimeSpan.FromMilliseconds(500));
+                                                            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace,
+                                                            RegexDefaults.Timeout);
 
         private static readonly Regex RawHDRegex = new(@"\b(?<rawhd>RawHD|Raw[-_. ]HD)\b",
                                                             RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -44,7 +45,8 @@ namespace NzbDrone.Core.Parser
         private static readonly Regex MPEG2Regex = new(@"\b(?<mpeg2>MPEG[-_. ]?2)\b");
 
         private static readonly Regex BRDISKRegex = new(@"^(?!.*\b((?<!HD[._ -]|HD)DVD|BDRip|720p|MKV|XviD|WMV|d3g|(BD)?REMUX|^(?=.*1080p)(?=.*HEVC)|[xh][-_. ]?26[45]|German.*[DM]L|((?<=\d{4}).*German.*([DM]L)?)(?=.*\b(AVC|HEVC|VC[-_. ]?1|MVC|MPEG[-_. ]?2)\b))\b)(((?=.*\b(Blu[-_. ]?ray|BD|HD[-_. ]?DVD)\b)(?=.*\b(AVC|HEVC|VC[-_. ]?1|MVC|MPEG[-_. ]?2|BDMV|ISO)\b))|^((?=.*\b(((?=.*\b((.*_)?COMPLETE.*|Dis[ck])\b)(?=.*(Blu[-_. ]?ray|HD[-_. ]?DVD)))|3D[-_. ]?BD|BR[-_. ]?DISK|Full[-_. ]?Blu[-_. ]?ray|^((?=.*((BD|UHD)[-_. ]?(25|50|66|100|ISO)))))))).*",
-                                                            RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(500));
+                                                            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                                                            RegexDefaults.Timeout);
 
         private static readonly Regex ProperRegex = new(@"\b(?<proper>proper)\b",
                                                             RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -73,7 +75,8 @@ namespace NzbDrone.Core.Parser
                 (?<R3384p>3384p|6016x3384|6k(?:[-_. ](?:UHD|HEVC|BD|H\.?265))?)|
                 (?<R4320p>4320p|7680x4320|8k(?:[-_. ](?:UHD|HEVC|BD|H\.?265))?)
             )\b",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace, TimeSpan.FromMilliseconds(100));
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace,
+            RegexDefaults.Timeout);
 
         // Handle cases where no resolution is in the release name; assume if UHD then 4k
         private static readonly Regex ImpliedResolutionRegex = new(@"\b(?<R2160p>UHD)\b",

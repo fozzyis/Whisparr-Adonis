@@ -37,7 +37,7 @@ namespace NzbDrone.Core.Parser
 
         private static readonly Regex EditionRegex = new Regex(@"\(?\b(?<edition>(((Recut.|Extended.|Ultimate.)?(Director.?s|Collector.?s|Theatrical|Ultimate|Extended|Despecialized|(Special|Rouge|Final|Assembly|Imperial|Diamond|Signature|Hunter|Rekall)(?=(.(Cut|Edition|Version)))|\d{2,3}(th)?.Anniversary)(?:.(Cut|Edition|Version))?(.(Extended|Uncensored|Remastered|Unrated|Uncut|Open.?Matte|IMAX|Fan.?Edit))?|((Uncensored|Remastered|Unrated|Uncut|Open?.Matte|IMAX|Fan.?Edit|Restored|((2|3|4)in1))))))\b\)?", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexDefaults.Timeout);
 
-        private static readonly Regex JavCodeRegex = new Regex(@"(?<code>[A-Z]{2,5}[- ][0-9]{3,5})", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexDefaults.Timeout);
+        private static readonly Regex JavCodeRegex = new Regex(@"(?<![A-Z0-9])(?<code>[A-Z]{2,5}[- ][0-9]{3,5})(?=[A-Z]?(?:$|[^A-Z0-9]))", RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexDefaults.Timeout);
 
         private static readonly Regex ReportEditionRegex = new Regex(@"^.+?" + EditionRegex, RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexDefaults.Timeout);
 
@@ -196,7 +196,7 @@ namespace NzbDrone.Core.Parser
             new Regex(@"^(?:[\s._+\-]*(?:\[[^\]]+\]|\([^)]+\)|\{[^}]+\}))+[\s._+\-]*(?<code>[A-Z]{2,5}-[0-9]{3,5})(?=[A-Z]?(?:$|[\s._+\-\[\]\(\)\{\}]))", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexDefaults.Timeout),
 
             // RP-4: JAV with [Studio] prefix
-            new Regex(@"^\[(?<studiotitle>.+?)\][-_. ]+(?<code>[A-Z]{2,5}[- ][0-9]{3,5})", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexDefaults.Timeout),
+            new Regex(@"^\[(?<studiotitle>.+?)\][-_. ]+(?<code>[A-Z]{2,5}[- ][0-9]{3,5})(?=[A-Z]?(?:$|[^A-Z0-9]))", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexDefaults.Timeout),
 
             // Pattern for IDs in brackets like [SKMJ-649], (ABC-123), {XYZ-456}, [SKMJ_649], [SKMJ.649]
             new Regex(@"[\[\(\{](?<code>[A-Z]{2,5}[- _.][0-9]{3,5})[\]\)\}]", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexDefaults.Timeout),
