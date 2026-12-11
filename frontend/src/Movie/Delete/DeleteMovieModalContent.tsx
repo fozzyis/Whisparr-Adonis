@@ -1,6 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import AppState from 'App/State/AppState';
+import { useNavigate } from 'react-router-dom';
 import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
 import FormLabel from 'Components/Form/FormLabel';
@@ -12,35 +11,31 @@ import ModalContent from 'Components/Modal/ModalContent';
 import ModalFooter from 'Components/Modal/ModalFooter';
 import ModalHeader from 'Components/Modal/ModalHeader';
 import { icons, inputTypes, kinds } from 'Helpers/Props';
-import { Statistics } from 'Movie/Movie';
-import useMovie from 'Movie/useMovie';
-import { deleteMovie, setDeleteOption } from 'Store/Actions/movieActions';
+import Movie from 'Movie/Movie';
+import {
+  setMovieDeleteOption,
+  useMovieDeleteOptions,
+} from 'Movie/movieDeleteOptionsStore';
 import { CheckInputChanged } from 'typings/inputs';
 import formatBytes from 'Utilities/Number/formatBytes';
 import translate from 'Utilities/String/translate';
-import styles from './DeleteMovieModalContent.css';
+import { useDeleteMovieMutation } from './useDeleteMovieMutation';
+import styles from './DeleteMovieModalContent.module.css';
 
 export interface DeleteMovieModalContentProps {
-  movieId: number;
+  movie: Movie;
   onModalClose: () => void;
 }
 
 function DeleteMovieModalContent({
-  movieId,
+  movie,
   onModalClose,
-}: DeleteMovieModalContentProps) {
-  const dispatch = useDispatch();
-  const {
-    title,
-    path,
-    collection,
-    statistics = {} as Statistics,
-  } = useMovie(movieId)!;
-  const { addImportExclusion } = useSelector(
-    (state: AppState) => state.movies.deleteOptions
-  );
+}: Readonly<DeleteMovieModalContentProps>) {
+  const navigate = useNavigate();
+  const { addImportExclusion } = useMovieDeleteOptions();
+  const { mutate: deleteMovie } = useDeleteMovieMutation();
 
-  const { movieFileCount = 0, sizeOnDisk = 0 } = statistics;
+  const { movieFileCount = 0, sizeOnDisk = 0 } = movie.statistics || {};
 
   const [deleteFiles, setDeleteFiles] = useState(false);
 
@@ -52,41 +47,33 @@ function DeleteMovieModalContent({
   );
 
   const handleDeleteMovieConfirmed = useCallback(() => {
-    dispatch(
-      deleteMovie({
-        id: movieId,
-        collectionTmdbId: collection?.tmdbId,
-        deleteFiles,
-        addImportExclusion,
-      })
-    );
+    deleteMovie({
+      id: movie.id,
+      deleteFiles,
+      addImportExclusion,
+    });
 
-    onModalClose();
-  }, [
-    movieId,
-    collection,
-    addImportExclusion,
-    deleteFiles,
-    dispatch,
-    onModalClose,
-  ]);
+    navigate(movie.itemType === 'movie' ? '/movies' : '/scenes');
+  }, [movie, addImportExclusion, deleteFiles, navigate, deleteMovie]);
 
   const handleDeleteOptionChange = useCallback(
     ({ name, value }: CheckInputChanged) => {
-      dispatch(setDeleteOption({ [name]: value }));
+      setMovieDeleteOption(name as 'addImportExclusion', value);
     },
-    [dispatch]
+    []
   );
 
   return (
     <ModalContent onModalClose={onModalClose}>
-      <ModalHeader>{translate('DeleteHeader', { title })}</ModalHeader>
+      <ModalHeader>
+        {translate('DeleteHeader', { movie: movie.title })}
+      </ModalHeader>
 
       <ModalBody>
         <div className={styles.pathContainer}>
           <Icon className={styles.pathIcon} name={icons.FOLDER} />
 
-          {path}
+          {movie.path}
         </div>
 
         <FormGroup>
@@ -127,7 +114,9 @@ function DeleteMovieModalContent({
           <div className={styles.deleteFilesMessage}>
             <div>
               <InlineMarkdown
-                data={translate('DeleteMovieFolderConfirmation', { path })}
+                data={translate('DeleteMovieFolderConfirmation', {
+                  path: movie.path,
+                })}
                 blockClassName={styles.folderPath}
               />
             </div>

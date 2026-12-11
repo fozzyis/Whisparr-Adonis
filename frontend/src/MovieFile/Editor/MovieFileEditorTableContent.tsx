@@ -3,19 +3,18 @@ import Column from 'Components/Table/Column';
 import Table from 'Components/Table/Table';
 import TableBody from 'Components/Table/TableBody';
 import { SortDirection } from 'Helpers/Props/sortDirections';
+import { TableOptionsChangePayload } from 'typings/Table';
 import translate from 'Utilities/String/translate';
 import { MovieFile } from '../MovieFile';
 import MovieFileEditorRow from './MovieFileEditorRow';
-import styles from './MovieFileEditorTableContent.css';
+import styles from './MovieFileEditorTableContent.module.css';
 
 export interface MovieFileEditorTableContentProps {
-  movieId?: number;
-  isDeleting: boolean;
-  items: MovieFile[];
+  items: readonly MovieFile[];
   columns: Column[];
   sortKey: string;
   sortDirection: SortDirection;
-  onTableOptionChange: (option: unknown) => void;
+  onTableOptionChange: (payload: TableOptionsChangePayload) => void;
   onSortPress: (name: string, sortDirection?: SortDirection) => void;
   onDeletePress: (id: number) => void;
 }
@@ -28,7 +27,7 @@ function MovieFileEditorTableContent({
   onSortPress,
   onTableOptionChange,
   onDeletePress,
-}: MovieFileEditorTableContentProps) {
+}: Readonly<MovieFileEditorTableContentProps>) {
   return (
     <div>
       {!items.length && (
@@ -50,6 +49,7 @@ function MovieFileEditorTableContent({
               return (
                 <MovieFileEditorRow
                   key={item.id}
+                  movieFile={item}
                   columns={columns}
                   id={item.id}
                   quality={item.quality}
@@ -71,4 +71,5 @@ function MovieFileEditorTableContent({
     </div>
   );
 }
+
 export default MovieFileEditorTableContent;

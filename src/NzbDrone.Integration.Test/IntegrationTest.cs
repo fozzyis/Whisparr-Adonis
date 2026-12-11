@@ -23,7 +23,7 @@ namespace NzbDrone.Integration.Test
 
         protected int Port { get; private set; }
 
-        protected PostgresOptions PostgresOptions { get; set; } = new ();
+        protected PostgresOptions PostgresOptions { get; set; } = new();
 
         protected override string RootUrl => $"http://localhost:{Port}/";
 
@@ -48,6 +48,9 @@ namespace NzbDrone.Integration.Test
 
         protected override void InitializeTestTarget()
         {
+            // The app can briefly return 503 during startup; wait for a stable API response before assertions.
+            WaitForCompletion(IsApiReady, 30000);
+
             // Make sure tasks have been initialized so the config put below doesn't cause errors
             WaitForCompletion(() => Tasks.All().SelectList(x => x.TaskName).Contains("RssSync"), 30000);
 
@@ -70,6 +73,24 @@ namespace NzbDrone.Integration.Test
             var config = HostConfig.Get(1);
             config.ConsoleLogLevel = "Debug";
             HostConfig.Put(config);
+        }
+
+        private bool IsApiReady()
+        {
+            try
+            {
+                using var client = new System.Net.Http.HttpClient();
+                client.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+                var url = $"http://localhost:{Port}/api/v3/system/status";
+                var response = client.GetAsync(url).GetAwaiter().GetResult();
+                TestContext.Progress.WriteLine($"IsApiReady: {response.StatusCode} key={ApiKey?.Substring(0, 8)}");
+                return response.StatusCode == System.Net.HttpStatusCode.OK;
+            }
+            catch (Exception ex)
+            {
+                TestContext.Progress.WriteLine($"IsApiReady exception: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
         }
 
         protected override void StopTestTarget()

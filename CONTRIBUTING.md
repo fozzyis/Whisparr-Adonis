@@ -11,6 +11,8 @@ Setup guides, [FAQ](Whisparr/Whisparr-Eros/wiki/FAQ), the more information we ha
 
 Whisparr is written in C# (backend) and JS (frontend). The backend is built on the .NET10 framework, while the frontend utilizes Reactjs.
 
+For a map of the repository layout and where new code belongs (backend project structure, migrations, providers, the parser, tests, and localization), see [AGENTS.md](AGENTS.md).
+
 ## Tools required
 
 - Visual Studio 2022 or higher is recommended (<https://www.visualstudio.com/vs/>). The community version is free and works (<https://www.visualstudio.com/downloads/>).
@@ -21,14 +23,14 @@ Whisparr is written in C# (backend) and JS (frontend). The backend is built on t
 - HTML/Javascript editor of choice (VS Code/Sublime Text/Webstorm/Atom/etc)
 - [Git](https://git-scm.com/downloads)
 - The [Node.js](https://nodejs.org/) runtime is required. The following versions are supported:
-  - **20** (any minor or patch version within this)
+  - **22** (any minor or patch version within this)
 {.grid-list}
 
-> The Application will **NOT** run on older versions such as `18.x`, `16.x` or any version below 20.0! Due to a dependency issue, it will also not run on `21.x` and is untested on other verisons.
+> The Application will **NOT** run on older versions such as `20.x`, `18.x`, `16.x` or any version below 22.0! Odd-numbered (non-LTS) releases are untested.
 {.is-warning}
 
 - [Yarn](https://yarnpkg.com/getting-started/install) is required to build the frontend
-  - Yarn is included with **Node 20**+ by default. Enable it with `corepack enable`
+  - Yarn is included with **Node 22**+ by default. Enable it with `corepack enable`
   - For other Node versions, install it with `npm i -g corepack`
 
 ## Getting started
@@ -48,11 +50,19 @@ For css changes `yarn stylelint-windows --fix` {.is-info}
      yarn install
      ```
 
-- Start webpack to monitor your development environment for any changes that need post processing using:
+- Start the Vite dev server:
 
      ```bash
      yarn start
      ```
+
+  Then open the app as usual, at `http://localhost:6969`. A debug build of the backend finds the dev server by
+  itself and serves the UI from it, so edits show up live, with no rebuild or reload. Stop `yarn start` and within a
+  couple of seconds it serves the built UI from `_output/UI` again (`yarn build`, or `yarn watch` to rebuild on
+  every change). Release builds always serve `_output/UI`.
+
+  Vite listens on 6939; set `WHISPARR_VITE_PORT` for both to change it, or `WHISPARR_VITE_DEV_SERVER` on the
+  backend to point it at a dev server elsewhere.
 
 ### Building the Backend
 
@@ -65,7 +75,7 @@ The backend solution is most easily built and ran in Visual Studio [Code] or Rid
 
 1. First `Build` the solution in Visual Studio, this will ensure all projects are correctly built and dependencies restored
 1. Next `Debug/Run` the project in Visual Studio to start Whisparr
-1. Open <http://localhost:7878>
+1. Open <http://localhost:6969>
 
 #### Command line
 
@@ -85,7 +95,7 @@ dotnet msbuild -restore src/Whisparr.sln -p:Configuration=Debug -p:Platform=Posi
 
 ## Contributing Code
 
-- If you're adding a new, already requested feature, please comment on [GitHub Issues](https://github.com/Whisparr/Whisparr/issues) so work is not duplicated (If you want to add something not already on there, please talk to us first)
+- If you're adding a new, already requested feature, please comment on [GitHub Issues](https://github.com/Whisparr/Whisparr-Eros/issues) so work is not duplicated (If you want to add something not already on there, please talk to us first)
 - Rebase from Whisparr's `eros-develop` branch, do not merge
 - Make meaningful commits, or squash them
 - Feel free to make a pull request before work is complete, this will let us see where its at and make comments/suggest improvements
@@ -94,6 +104,9 @@ dotnet msbuild -restore src/Whisparr.sln -p:Configuration=Debug -p:Platform=Posi
 - Commit with \*nix line endings for consistency (We checkout Windows and commit \*nix)
 - One feature/bug fix per pull request to keep things clean and easy to understand
 - Use 4 spaces instead of tabs, this is the default for VS 2022 and WebStorm
+
+> AI coding assistants are welcome as a tool, but you remain responsible for what you submit. Please understand and test any code before opening a PR. Submissions that appear to be unreviewed, machine-generated output — untested, broken, or unsafe — are unlikely to be merged. We've seen enough of these to treat them with caution, so make sure you can explain and stand behind your changes.
+{.is-warning}
 
 ## Pull Requesting
 

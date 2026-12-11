@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using DryIoc.ImTools;
 using NLog;
+using NzbDrone.Common;
 using NzbDrone.Common.Cache;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.AutoTagging;
@@ -32,19 +33,21 @@ namespace NzbDrone.Core.Movies
         List<Movie> AddMovies(List<Movie> newMovies);
         List<Movie> FindByIds(List<int> ids);
         Movie FindByTpdbId(string tpdbid);
-        Movie FindByImdbId(string imdbid);
         Movie FindByTmdbId(int tmdbid);
         Movie FindByForeignId(string foreignId);
+        List<Movie> FindByForeignIds(List<string> foreignIds);
         Movie FindByTitle(string title);
         Movie FindByTitle(string title, int year);
         Movie FindByTitle(List<string> titles, int? year, List<string> otherTitles, List<Movie> candidates);
         List<Movie> FindByTitleCandidates(List<string> titles, out List<string> otherTitles);
         Movie FindScene(ParsedMovieInfo parsedMovieInfo, bool interactiveSearch = false, SearchCriteriaBase searchCriteria = null);
         List<Movie> GetByStudioForeignId(string studioForeignId);
+        Movie FindFuzzyMovieByYear(string title, int year);
         List<Movie> GetByPerformerForeignId(string performerForeignId);
         Movie FindByPath(string path);
         Dictionary<int, string> AllMoviePaths();
         List<int> AllMovieIds();
+        List<int> AllMovieIdsOrderByLastInfoSync();
         List<int> AllMovieTmdbIds();
         List<string> AllMovieTpdbIds();
         List<string> AllMovieStashIds();
@@ -54,10 +57,11 @@ namespace NzbDrone.Core.Movies
         List<Movie> GetMoviesByFileId(IEnumerable<int> fileId);
         List<Movie> GetMoviesByCollectionTmdbId(int collectionId);
         List<Movie> GetMoviesBetweenDates(DateTime start, DateTime end, bool includeUnmonitored);
-        PagingSpec<Movie> MoviesWithoutFiles(PagingSpec<Movie> pagingSpec);
+        PagingSpec<Movie> MoviesWithoutFiles(PagingSpec<Movie> pagingSpec, HashSet<int> movieTags = null);
         void DeleteMovie(int movieId, bool deleteFiles, bool addImportListExclusion = false);
         void DeleteMovies(List<int> movieIds, bool deleteFiles, bool addImportListExclusion = false);
         List<Movie> GetAllMovies();
+        int CountByQualityProfile(int qualityProfileId);
         Dictionary<int, List<int>> AllMovieTags();
         Movie UpdateMovie(Movie movie);
         List<Movie> UpdateMovie(List<Movie> movies, bool useExistingRelativeFolder);
@@ -70,12 +74,21 @@ namespace NzbDrone.Core.Movies
         void SetFileIds(List<Movie> movies);
         Dictionary<Movie, MovieParseMatchType> MatchMovies(string parsedMovieTitle, string releaseDate, string foreignId, string episode, List<Movie> movies, bool verifyDate, bool verifyEpisode);
         List<Movie> SearchMovies(string query);
+        List<MovieTitleMatch> SearchMovieTitles(string query);
         HashSet<int> AllMovieWithCollectionsTmdbIds();
     }
 
     public class MovieService : IMovieService, IHandle<MovieFileAddedEvent>,
                                                IHandle<MovieFileDeletedEvent>
     {
+        private const int FuzzyMovieMatchMargin = 5;
+
+        // A trailing number is the difference between a movie and its sequel, so it has to survive title cleaning intact.
+        private static readonly Regex SequelTokenRegex = new Regex(@"\b(?<token>\d{1,4}|[ivx]{1,5})\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexDefaults.Timeout);
+
+        private static readonly Dictionary<string, int> RomanSequelTokens =
+            RomanNumeralParser.GetArabicRomanNumeralsMapping().ToDictionary(m => m.RomanNumeralLowerCase, m => m.ArabicNumeral);
+
         private readonly IMovieRepository _movieRepository;
         private readonly ICreditService _creditService;
         private readonly IStudioService _studioService;
@@ -192,13 +205,13 @@ namespace NzbDrone.Core.Movies
                 .AllWithYear(year)
                 .ToList();
 
-            if (result == null || result.Count == 0)
+            if (result.Count == 0)
             {
                 result =
                     candidates.Where(movie => otherTitles.Contains(movie.MovieMetadata.Value.CleanTitle)).AllWithYear(year).ToList();
             }
 
-            if (result == null || result.Count == 0)
+            if (result.Count == 0)
             {
                 result = candidates
                     .Where(m => m.MovieMetadata.Value.AlternativeTitles.Any(t => cleanTitles.Contains(t.CleanTitle) ||
@@ -253,6 +266,20 @@ namespace NzbDrone.Core.Movies
             return _movieRepository.SearchMovies(cleanTitle, query);
         }
 
+        /// <summary> Search movies and scenes by clean title, reading only the columns needed to rank them. </summary>
+        /// <param name="query">The search query string.</param>
+        public List<MovieTitleMatch> SearchMovieTitles(string query)
+        {
+            var cleanTitle = query.CleanMovieTitle();
+
+            if (cleanTitle.IsNullOrWhiteSpace())
+            {
+                return new List<MovieTitleMatch>();
+            }
+
+            return _movieRepository.SearchMovieTitles(cleanTitle, query);
+        }
+
         /// <summary> Find multiple movies by their unique identifiers. </summary>
         /// <param name="ids">A list of unique identifiers for the movies to find.</param>
         /// <returns>A list of movies matching the provided identifiers.</returns>
@@ -269,15 +296,6 @@ namespace NzbDrone.Core.Movies
             return _movieRepository.FindByTpdbId(tpdbid);
         }
 
-        /// <summary> Find a movie by its IMDb identifier. </summary>
-        /// <param name="imdbid">The IMDb identifier of the movie to find.</param>
-        /// <returns>The movie object if found; otherwise, null.</returns>
-        [Obsolete("IMDB is not used on this platform")]
-        public Movie FindByImdbId(string imdbid)
-        {
-            return _movieRepository.FindByImdbId(imdbid);
-        }
-
         /// <summary> Find a movie by its TMDB identifier. </summary>
         /// <param name="tmdbid">The TMDB identifier of the movie to find.</param>
         /// <returns>The movie object if found; otherwise, null.</returns>
@@ -292,6 +310,11 @@ namespace NzbDrone.Core.Movies
         public Movie FindByForeignId(string foreignId)
         {
             return _movieRepository.FindByForeignId(foreignId);
+        }
+
+        public List<Movie> FindByForeignIds(List<string> foreignIds)
+        {
+            return _movieRepository.FindByForeignIds(foreignIds);
         }
 
         /// <summary> Find a movie by its file system path. </summary>
@@ -314,6 +337,13 @@ namespace NzbDrone.Core.Movies
         public List<int> AllMovieIds()
         {
             return _movieRepository.AllMovieIds();
+        }
+
+        /// <summary> Get a list of all movie IDs in the repository. Order by yLastInfoSyn</summary>
+        /// <returns>A list of all movie IDs.</returns>
+        public List<int> AllMovieIdsOrderByLastInfoSync()
+        {
+            return _movieRepository.AllMovieIdsOrderByLastInfoSync();
         }
 
         /// <summary> Get a list of all TMDB IDs for movies in the repository. </summary>
@@ -402,6 +432,14 @@ namespace NzbDrone.Core.Movies
         public List<Movie> GetAllMovies()
         {
             return _movieRepository.All().ToList();
+        }
+
+        /// <summary> Count the movies assigned to a quality profile. </summary>
+        /// <param name="qualityProfileId">The quality profile to count against.</param>
+        /// <returns>The number of movies using the profile.</returns>
+        public int CountByQualityProfile(int qualityProfileId)
+        {
+            return _movieRepository.Count(m => m.QualityProfileId == qualityProfileId);
         }
 
         /// <summary> Get a dictionary of all tag IDs assigned to movies. </summary>
@@ -518,22 +556,16 @@ namespace NzbDrone.Core.Movies
             var tagsRemoved = new HashSet<int>();
             var changes = _autoTaggingService.GetTagChanges(movie);
 
-            foreach (var tag in changes.TagsToRemove)
+            foreach (var tag in changes.TagsToRemove.Where(movie.Tags.Contains))
             {
-                if (movie.Tags.Contains(tag))
-                {
-                    movie.Tags.Remove(tag);
-                    tagsRemoved.Add(tag);
-                }
+                movie.Tags.Remove(tag);
+                tagsRemoved.Add(tag);
             }
 
-            foreach (var tag in changes.TagsToAdd)
+            foreach (var tag in changes.TagsToAdd.Where(t => !movie.Tags.Contains(t)))
             {
-                if (!movie.Tags.Contains(tag))
-                {
-                    movie.Tags.Add(tag);
-                    tagsAdded.Add(tag);
-                }
+                movie.Tags.Add(tag);
+                tagsAdded.Add(tag);
             }
 
             if (tagsAdded.Any() || tagsRemoved.Any())
@@ -586,10 +618,11 @@ namespace NzbDrone.Core.Movies
 
         /// <summary> Get a paged list of movies without associated files. </summary>
         /// <param name="pagingSpec">The paging specification for the query.</param>
+        /// <param name="movieTags">When set, restrict the results to movies carrying at least one of these tag ids.</param>
         /// <returns>A paged list of movies without associated files.</returns>
-        public PagingSpec<Movie> MoviesWithoutFiles(PagingSpec<Movie> pagingSpec)
+        public PagingSpec<Movie> MoviesWithoutFiles(PagingSpec<Movie> pagingSpec, HashSet<int> movieTags = null)
         {
-            var movieResult = _movieRepository.MoviesWithoutFiles(pagingSpec);
+            var movieResult = _movieRepository.MoviesWithoutFiles(pagingSpec, movieTags);
 
             return movieResult;
         }
@@ -661,10 +694,10 @@ namespace NzbDrone.Core.Movies
 
         /// <summary> Find a movie based on parsed movie information. </summary>
         /// <param name="parsedMovieInfo">The parsed movie information to use for the search.</param>
-        /// <param name="interactive">Indicates whether the search is interactive.</param>
+        /// <param name="interactiveSearch">Indicates whether the search is interactive.</param>
         /// <param name="searchCriteria">Optional search criteria to refine the search.</param>
         /// <returns>The movie object if found; otherwise, null.</returns>
-        public Movie FindScene(ParsedMovieInfo parsedMovieInfo, bool interactive = false, SearchCriteriaBase searchCriteria = null)
+        public Movie FindScene(ParsedMovieInfo parsedMovieInfo, bool interactiveSearch = false, SearchCriteriaBase searchCriteria = null)
         {
             Movie result = null;
             if (parsedMovieInfo.StashId.IsNotNullOrWhiteSpace())
@@ -677,6 +710,16 @@ namespace NzbDrone.Core.Movies
                 result = FindByTitle(parsedMovieInfo.Code);
             }
 
+            // Only the scene parse path assigns StudioTitle, so a release that parsed as a
+            // movie arrives here with none. Looking that up matches on studio title alone and
+            // fans a studio-catalog query out across every hit, none of which can match a
+            // release we have no studio for.
+            if (result == null && parsedMovieInfo.StudioTitle.IsNullOrWhiteSpace())
+            {
+                _logger.Debug("No Studio name parsed from release, skipping studio and release date matching.");
+                return null;
+            }
+
             if (result == null)
             {
                 var studios = _studioService.FindAllByTitle(parsedMovieInfo.StudioTitle);
@@ -687,7 +730,7 @@ namespace NzbDrone.Core.Movies
 
                     foreach (var studio in studios)
                     {
-                        var movie = FindByStudioAndReleaseDate(studio.ForeignId, parsedMovieInfo.ReleaseDate, parsedMovieInfo.ReleaseTokens, parsedMovieInfo.StashId, parsedMovieInfo.Episode, interactive, searchCriteria);
+                        var movie = FindByStudioAndReleaseDate(studio.ForeignId, parsedMovieInfo.ReleaseDate, parsedMovieInfo.ReleaseTokens, parsedMovieInfo.StashId, parsedMovieInfo.Episode, interactiveSearch, searchCriteria != null);
 
                         if (movie != null)
                         {
@@ -697,7 +740,7 @@ namespace NzbDrone.Core.Movies
 
                     if (movies.Count == 1)
                     {
-                        result = movies.First();
+                        result = movies[0];
                     }
                     else if (movies.Count > 1)
                     {
@@ -705,14 +748,14 @@ namespace NzbDrone.Core.Movies
                         _logger.Debug("FindScene: Multiple studio matches ({0}), disambiguating using fuzzy title score", movies.Count);
                         var bestMatch = movies
                             .Select(m => FuzzyMatchReleaseTokens(parsedMovieInfo.ReleaseTokens, m, new List<Credit>()))
-                            .Where(r => r.score > 0)
-                            .OrderByDescending(r => r.score)
+                            .Where(r => r.Score > 0)
+                            .OrderByDescending(r => r.Score)
                             .FirstOrDefault();
 
-                        if (bestMatch.movie != null)
+                        if (bestMatch.Movie != null)
                         {
-                            _logger.Debug("FindScene: Disambiguated to '{0}' with score {1}", bestMatch.movie.Title, bestMatch.score);
-                            result = bestMatch.movie;
+                            _logger.Debug("FindScene: Disambiguated to '{0}' with score {1}", bestMatch.Movie.Title, bestMatch.Score);
+                            result = bestMatch.Movie;
                         }
                         else
                         {
@@ -740,213 +783,6 @@ namespace NzbDrone.Core.Movies
             return _movieRepository.AllMovieWithCollectionsTmdbIds();
         }
 
-        /// <summary> Find a movie by studio foreign ID and release date. </summary>
-        /// <param name="studioForeignId">The foreign ID of the studio.</param>
-        /// <param name="releaseDate">The release date of the movie.</param>
-        /// <param name="releaseTokens">The release tokens associated with the movie.</param>
-        /// <param name="foreignId">The foreign ID of the movie.</param>
-        /// <param name="episode">The episode information, if applicable.</param>
-        /// <param name="interactiveSearch">Indicates whether the search is interactive.</param>
-        /// <param name="searchCriteria">Optional search criteria to refine the search.</param>
-        /// <remarks> This method employs fuzzy matching techniques to find the best match based on the provided parameters. </remarks>
-        /// <returns>The movie object if found; otherwise, null.</returns>
-        private Movie FindByStudioAndReleaseDate(string studioForeignId, string releaseDate, string releaseTokens, string foreignId, string episode, bool interactiveSearch = false, SearchCriteriaBase searchCriteria = null)
-        {
-            var methodName = "FindByStudioAndReleaseDate";
-            if (string.IsNullOrEmpty(studioForeignId))
-            {
-                _logger.Debug($"{methodName}: Studio ForeignID is null or empty.");
-                studioForeignId = string.Empty;
-            }
-
-            if (string.IsNullOrEmpty(releaseDate))
-            {
-                _logger.Debug($"{methodName}: Release Date is null or empty.");
-                releaseDate = string.Empty;
-            }
-
-            if (string.IsNullOrEmpty(releaseTokens))
-            {
-                _logger.Debug($"{methodName}: Release Tokens is null or empty.");
-                releaseTokens = string.Empty;
-            }
-
-            var movies = new List<Movie>();
-            var verifyDate = false;
-            var verifyEpisode = false;
-
-            var hasReleaseDate = releaseDate.IsNotNullOrWhiteSpace();
-
-            if (hasReleaseDate)
-            {
-                _logger.Debug("{0}: DB query for for movies for Studio ForeignID: [{1}] and Date: [{2}].", methodName, studioForeignId, releaseDate);
-                movies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate) ?? new List<Movie>();
-            }
-
-            // Try fuzzy release token matching if we've made it this far
-            // Use Levenshtein Distance to find the closest match above 80%
-            var fuzzyMatchMoviesWithScores = new List<(Movie movie, int score)>();
-
-            // Batch-load credits for all fuzzy match candidate movies
-            var fuzzyMetadataIds = movies
-                .Where(m => m.MovieMetadata.Value.StudioTitle.IsNotNullOrWhiteSpace() &&
-                            m.MovieMetadata.Value.ReleaseDate.IsNotNullOrWhiteSpace())
-                .Select(m => m.MovieMetadata.Value.Id)
-                .Distinct()
-                .ToList();
-
-            var fuzzyCreditsLookup = new Dictionary<int, List<Credit>>();
-            if (fuzzyMetadataIds.Any())
-            {
-                var allFuzzyCredits = _creditService.GetAllCreditsForMovieMetadatas(fuzzyMetadataIds);
-                fuzzyCreditsLookup = allFuzzyCredits.GroupBy(c => c.MovieMetadataId)
-                    .ToDictionary(g => g.Key, g => g.ToList());
-            }
-
-            foreach (var movie in movies)
-            {
-                var fuzzyStudioTitle = movie.MovieMetadata.Value.StudioTitle;
-                var fuzzyReleaseDate = movie.MovieMetadata.Value.ReleaseDate;
-                if (fuzzyStudioTitle.IsNullOrWhiteSpace() || fuzzyReleaseDate.IsNullOrWhiteSpace())
-                {
-                    // We don't want to match unless studio was properly matched up, false positives
-                    // Passion-HD trips this a lot
-                    _logger.Info("{0}: Skipping fuzzy match for movie {1} due to missing studio or release date", methodName, movie.ToString());
-                    continue;
-                }
-
-                fuzzyCreditsLookup.TryGetValue(movie.MovieMetadata.Value.Id, out var movieCredits);
-                var fuzzyMatch = FuzzyMatchReleaseTokens(releaseTokens, movie, movieCredits ?? new List<Credit>());
-
-                // SM-2: Tune fuzzy match threshold and add tiered matching
-                // Lowered threshold to 70% to catch valid releases with minor differences
-                if (fuzzyMatch.score >= 70)
-                {
-                    fuzzyMatchMoviesWithScores.Add(fuzzyMatch);
-                }
-            }
-
-            if (fuzzyMatchMoviesWithScores.Any())
-            {
-                // There can be only one
-                var highest = fuzzyMatchMoviesWithScores.OrderByDescending(m => m.score).First();
-
-                if (highest.score >= 90)
-                {
-                    _logger.Info("{0}: Returning fuzzy matched movie (High Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
-                    return highest.movie;
-                }
-
-                if (interactiveSearch && highest.score >= 70)
-                {
-                    _logger.Info("{0}: Returning fuzzy matched movie (Interactive/Medium Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
-                    return highest.movie;
-                }
-
-                _logger.Info("{0}: Skipping fuzzy matched movie (Low Confidence {1}%): [{2} - {3}]", methodName, highest.score, highest.movie.Title, highest.movie.ForeignId);
-                return null;
-            }
-
-            if (hasReleaseDate)
-            {
-                // movies with release date if missing day
-                if (releaseDate.EndsWith("-01"))
-                {
-                    var monthMovies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate.Substring(0, releaseDate.Length - 3));
-                    if (monthMovies != null && monthMovies.Any())
-                    {
-                        movies.AddRange(monthMovies);
-                    }
-                }
-
-                // movies with release date if missing day
-                if (releaseDate.EndsWith("-01-01"))
-                {
-                    var yearMovies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate.Substring(0, releaseDate.Length - 6));
-                    if (yearMovies != null && yearMovies.Any())
-                    {
-                        movies.AddRange(yearMovies);
-                    }
-                }
-
-                // Requires a higher level of matching if we had to fallback to studio only
-                if (movies == null || !movies.Any())
-                {
-                    movies = _movieRepository.GetByStudioForeignId(studioForeignId);
-                    verifyDate = true;
-                }
-
-                // WhisparrAutoMatchOnDate enabled and only one match, return it
-                if (_configService.WhisparrAutoMatchOnDate && movies.Count == 1)
-                {
-                    _logger.Debug("{0}: WhisparrAutoMatchOnDate enabled, returning single movie match by studio and date.", methodName);
-                    return movies.First();
-                }
-            }
-            else
-            {
-                // Requires a higher level of matching if we had to fallback to studio only
-                movies = _movieRepository.GetByStudioForeignId(studioForeignId);
-                verifyEpisode = true;
-            }
-
-            if (movies == null || !movies.Any())
-            {
-                return null;
-            }
-
-            // Movies with more than one movieFile is in the list, so filter to only one
-            movies = movies.DistinctBy(movie => movie.Id).ToList();
-            var parsedMovieTitle = Parser.Parser.NormalizeEpisodeTitle(releaseTokens);
-
-            if (parsedMovieTitle.IsNotNullOrWhiteSpace() || foreignId.IsNotNullOrWhiteSpace())
-            {
-                var matches = MatchMovies(parsedMovieTitle, releaseDate, foreignId, episode, movies, verifyDate, verifyEpisode);
-
-                _logger.Debug("{0}: Found {1} matches for Studio ForeignID: {2}, Date: {3}, Parsed Title: {4}, ForeignID: {5}",
-                            methodName,
-                            matches.Count,
-                            studioForeignId,
-                            releaseDate,
-                            parsedMovieTitle,
-                            foreignId);
-
-                if (matches.Count >= 1)
-                {
-                    // SM-3: Fix multiple-match clearing logic
-                    // If multiple matches, disambiguate using fuzzy score instead of failing
-                    if (matches.Count > 1)
-                    {
-                        _logger.Debug("{0}: Multiple matches found ({1}), using fuzzy score to disambiguate", methodName, matches.Count);
-
-                        var bestMatch = matches.Select(m =>
-                        {
-                            // Re-calculate fuzzy score for disambiguation
-                            // We use the raw releaseTokens here for best comparison
-                            var score = FuzzySharp.Fuzz.Ratio(releaseTokens.CleanMovieTitle().StripSpaces(), m.Key.CleanTitle);
-                            return new { Movie = m.Key, Score = score };
-                        })
-                        .OrderByDescending(x => x.Score)
-                        .First();
-
-                        _logger.Debug("{0}: Disambiguated to {1} with score {2}", methodName, bestMatch.Movie, bestMatch.Score);
-                        return bestMatch.Movie;
-                    }
-
-                    return matches.First().Key;
-                }
-
-                movies = matches.Keys.ToList();
-            }
-
-            _logger.Debug("{0}: Failed to find a match.  Studio ForeignID: {1}, Date: {2}",
-                methodName,
-                studioForeignId,
-                releaseDate);
-
-            return null;
-        }
-
         /// <summary> Match parsed movie information against a list of movies. </summary>
         /// <param name="parsedMovieTitle">The parsed title of the movie.</param>
         /// <param name="releaseDate">The release date of the movie.</param>
@@ -961,29 +797,6 @@ namespace NzbDrone.Core.Movies
             var matches = new Dictionary<Movie, MovieParseMatchType>();
 
             _logger.Debug("Checking {0} against {1} movies", parsedMovieTitle, movies.Count);
-
-            // Batch-load credits for all candidate movies to avoid per-movie DB round-trips
-            var movieMetadataIds = movies
-                .Where(m => !m.MovieMetadata.Value.Credits.Any())
-                .Select(m => m.MovieMetadata.Value.Id)
-                .Distinct()
-                .ToList();
-
-            if (movieMetadataIds.Any())
-            {
-                var allCredits = _creditService.GetAllCreditsForMovieMetadatas(movieMetadataIds);
-                var creditsByMetadataId = allCredits.GroupBy(c => c.MovieMetadataId)
-                    .ToDictionary(g => g.Key, g => g.ToList());
-
-                foreach (var movie in movies)
-                {
-                    if (!movie.MovieMetadata.Value.Credits.Any() &&
-                        creditsByMetadataId.TryGetValue(movie.MovieMetadata.Value.Id, out var credits))
-                    {
-                        movie.MovieMetadata.Value.Credits = credits;
-                    }
-                }
-            }
 
             foreach (var movie in movies)
             {
@@ -1017,20 +830,14 @@ namespace NzbDrone.Core.Movies
                 {
                     if (episode.IsNotNullOrWhiteSpace())
                     {
-                        if (episode.Equals(code, StringComparison.InvariantCultureIgnoreCase))
+                        if (episode.Equals(code, StringComparison.OrdinalIgnoreCase) ||
+                            (int.TryParse(code, out var codeNumber) &&
+                             int.TryParse(Regex.Match(episode, @"\d+", RegexOptions.None, RegexDefaults.Timeout).Value, out var episodeNumber) &&
+                             codeNumber == episodeNumber))
                         {
                             _logger.Debug("Match {0} against {1} [Code]", episode, code);
                             matches.Add(movie, MovieParseMatchType.Episode);
                             continue;
-                        }
-                        else if (int.TryParse(code, out var codeNumber) && int.TryParse(Regex.Match(episode, @"\d+").Value, out var episodeNumber))
-                        {
-                            if (codeNumber == episodeNumber)
-                            {
-                                _logger.Debug("Match {0} against {1} [Code]", episode, code);
-                                matches.Add(movie, MovieParseMatchType.Episode);
-                                continue;
-                            }
                         }
                     }
                     else
@@ -1043,6 +850,12 @@ namespace NzbDrone.Core.Movies
                             continue;
                         }
                     }
+                }
+
+                if (!movie.MovieMetadata.Value.Credits.Any())
+                {
+                    // Load the Credits if not already loaded
+                    movie.MovieMetadata.Value.Credits = _creditService.GetAllCreditsForMovieMetadata(movie.MovieMetadata.Value.Id);
                 }
 
                 var cleanPerformers = movie.MovieMetadata.Value.Credits
@@ -1074,12 +887,33 @@ namespace NzbDrone.Core.Movies
                     continue;
                 }
 
+                if (cleanTitle.IsNullOrWhiteSpace())
+                {
+                    continue;
+                }
+
+                // Title + performer / title + character are stronger evidence than a performer- or character-only match, so they must be
+                // checked first: otherwise a release containing the full scene title and its performers is misclassified as a weak match.
+                if (cleanPerformers.Any(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)) && parsedMovieTitle.Contains(cleanTitle, StringComparison.Ordinal))
+                {
+                    _logger.Debug("Match {0} against {1} {2} [Title & Performer]", parsedMovieTitle, cleanTitle, cleanPerformers.Join(", "));
+                    matches.Add(movie, MovieParseMatchType.PerformerTitle);
+                    continue;
+                }
+
+                if (cleanCharacters.Any() && cleanCharacters.Any(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)) && parsedMovieTitle.Contains(cleanTitle, StringComparison.Ordinal))
+                {
+                    _logger.Debug("Match {0} against {1} {2} [Title & Character]", parsedMovieTitle, cleanTitle, cleanCharacters.Join(", "));
+                    matches.Add(movie, MovieParseMatchType.CharacterTitle);
+                    continue;
+                }
+
                 var cleanFemalePerformers = movie.MovieMetadata.Value.Credits.Where(a => a.Performer.Gender == Gender.Female)
                                                                              .Select(a => Parser.Parser.NormalizeEpisodeTitle(a.Performer.Name))
                                                                              .Where(x => x.IsNotNullOrWhiteSpace()).ToList();
 
                 // If all female performers are in title, consider a match
-                if (cleanFemalePerformers.Any() && cleanFemalePerformers.All(x => parsedMovieTitle.Contains(x)))
+                if (cleanFemalePerformers.Any() && cleanFemalePerformers.All(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)))
                 {
                     _logger.Debug("Match {0} against {1} [Female Performers]", parsedMovieTitle, cleanFemalePerformers.Join(", "));
                     matches.Add(movie, MovieParseMatchType.Performers);
@@ -1091,36 +925,15 @@ namespace NzbDrone.Core.Movies
                                                                              .Where(x => x.IsNotNullOrWhiteSpace()).ToList();
 
                 // If all female characters are in title, consider a match
-                if (cleanFemaleCharacters.Any() && cleanFemalePerformers.All(x => parsedMovieTitle.Contains(x)))
+                if (cleanFemaleCharacters.Any() && cleanFemaleCharacters.All(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)))
                 {
                     _logger.Debug("Match {0} against {1} [Female Characters]", parsedMovieTitle, cleanFemaleCharacters.Join(", "));
                     matches.Add(movie, MovieParseMatchType.Characters);
                     continue;
                 }
 
-                if (cleanTitle.IsNullOrWhiteSpace())
-                {
-                    continue;
-                }
-
-                // If parsed title contains a performer and the title then consider a match
-                if (cleanPerformers.Any(x => parsedMovieTitle.Contains(x)) && parsedMovieTitle.Contains(cleanTitle))
-                {
-                    _logger.Debug("Match {0} against {1} {2} [Title & Performer]", parsedMovieTitle, cleanTitle, cleanPerformers.Join(", "));
-                    matches.Add(movie, MovieParseMatchType.PerformerTitle);
-                    continue;
-                }
-
-                // If parsed title contains a character and the title then consider a match
-                if (cleanCharacters.Any() && cleanCharacters.Any(x => parsedMovieTitle.Contains(x)) && parsedMovieTitle.Contains(cleanTitle))
-                {
-                    _logger.Debug("Match {0} against {1} {2} [Title & Character]", parsedMovieTitle, cleanTitle, cleanCharacters.Join(", "));
-                    matches.Add(movie, MovieParseMatchType.CharacterTitle);
-                    continue;
-                }
-
                 // If parsed title contains all performer and the not title then consider a match
-                if (cleanPerformers.All(x => parsedMovieTitle.Contains(x)) && !parsedMovieTitle.Contains(cleanTitle))
+                if (cleanPerformers.All(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)) && !parsedMovieTitle.Contains(cleanTitle, StringComparison.Ordinal))
                 {
                     _logger.Debug("Match {0} against {1} {2} [Performers & NOT Title]", parsedMovieTitle, cleanTitle, cleanPerformers.Join(", "));
                     matches.Add(movie, MovieParseMatchType.PerformersNotTitle);
@@ -1128,7 +941,7 @@ namespace NzbDrone.Core.Movies
                 }
 
                 // If parsed title contains all character and the not title then consider a match
-                if (cleanCharacters.Any() && cleanCharacters.All(x => parsedMovieTitle.Contains(x)) && !parsedMovieTitle.Contains(cleanTitle))
+                if (cleanCharacters.Any() && cleanCharacters.All(x => parsedMovieTitle.Contains(x, StringComparison.Ordinal)) && !parsedMovieTitle.Contains(cleanTitle, StringComparison.Ordinal))
                 {
                     _logger.Debug("Match {0} against {1} {2} [Characters & NOT Title]", parsedMovieTitle, cleanTitle, cleanCharacters.Join(", "));
                     matches.Add(movie, MovieParseMatchType.CharactersNotTitle);
@@ -1141,7 +954,6 @@ namespace NzbDrone.Core.Movies
                 {
                     _logger.Debug("Matched [{0}] against [{1}] [ParsedTitleContainsCleanTitle]", parsedMovieTitle, cleanTitle);
                     matches.Add(movie, MovieParseMatchType.ParsedTitleContainsCleanTitle);
-                    continue;
                 }
             }
 
@@ -1186,9 +998,8 @@ namespace NzbDrone.Core.Movies
                     }
                     else
                     {
-                        // SM-5: Fix date verification removing match when movie date is null
-                        // Skip date verification when movie ReleaseDate is null (don't penalize missing metadata)
-                        _logger.Debug("Skipping date verification for {0} because movie has no release date", match.Key);
+                        // add a non-match if we can't verify the date
+                        matches = new Dictionary<Movie, MovieParseMatchType>();
                     }
                 }
 
@@ -1199,7 +1010,7 @@ namespace NzbDrone.Core.Movies
                         var code = match.Key.MovieMetadata.Value.Code;
                         if (!episode.Equals(code, StringComparison.InvariantCultureIgnoreCase))
                         {
-                            if (int.TryParse(code, out var codeNumber) && int.TryParse(Regex.Match(episode, @"\d+").Value, out var episodeNumber))
+                            if (int.TryParse(code, out var codeNumber) && int.TryParse(Regex.Match(episode, @"\d+", RegexOptions.None, RegexDefaults.Timeout).Value, out var episodeNumber))
                             {
                                 if (codeNumber != episodeNumber)
                                 {
@@ -1224,24 +1035,6 @@ namespace NzbDrone.Core.Movies
             return matches;
         }
 
-        /// <summary> Return a single movie from a list or throw an exception if multiple movies are found. </summary>
-        /// <param name="movies">The list of movies to evaluate.</param>
-        /// <returns>The single movie if found; otherwise, null.</returns>
-        private Movie ReturnSingleMovieOrThrow(List<Movie> movies)
-        {
-            if (movies.Count == 0)
-            {
-                return null;
-            }
-
-            if (movies.Count == 1)
-            {
-                return movies.First();
-            }
-
-            throw new MultipleMoviesFoundException(movies, "Expected one movie, but found {0}. Matching movies: {1}", movies.Count, string.Join(",", movies));
-        }
-
         /// <summary> Sets the file IDs for the given movies. </summary>
         /// <param name="movies">The enumerable collection of movies to evaluate.</param>
         /// <remarks> The movies you pass in should have the Id's set already. </remarks>
@@ -1262,7 +1055,6 @@ namespace NzbDrone.Core.Movies
                 movie.MovieFileId = message.MovieFile.Id;
                 _movieRepository.Update(movie);
 
-                // _movieRepository.SetFileId(message.MovieFile.Id, message.MovieFile.Movie.Value.Id);
                 _logger.Info("Assigning file [{0}] to movie [{1}]", message.MovieFile.RelativePath, message.MovieFile.Movie);
             }
         }
@@ -1286,24 +1078,12 @@ namespace NzbDrone.Core.Movies
             }
         }
 
-        /// <summary> Remove the movie resources cache for a specific cache key. </summary>
-        /// <param name="cacheKey">The cache key to remove.</param>
-        /// <returns>void</returns>
-        private void RemoveMovieResourcesCache(string cacheKey)
-        {
-            var movieResourcesCache = _cacheManager.FindCache(_cacheName);
-            if (movieResourcesCache != null)
-            {
-                movieResourcesCache.Remove(cacheKey);
-            }
-        }
-
         /// <summary>Returns the Levenshtein Distance score (0-100) between releaseTokens striung and Movie, using FuzzySharp's WeightedRatio.</summary>
         /// <param name="releaseTokens">The title string to compare.  Will be normalized.</param>
         /// <param name="movie">Movie object to compare against</param>
-        /// <param name="credits">Pre-loaded credits for the movie to avoid per-movie DB queries.</param>
-        /// <returns>(Movie movie, int score) local variable</returns>
-        public (Movie movie, int score) FuzzyMatchReleaseTokens(string releaseTokens, Movie movie, List<Credit> credits)
+        /// <param name="credits">Credits to strip from the release tokens. Loaded from the database when null.</param>
+        /// <returns>(Movie Movie, int Score) local variable</returns>
+        public (Movie Movie, int Score) FuzzyMatchReleaseTokens(string releaseTokens, Movie movie, List<Credit> credits = null)
         {
             var methodName = "FuzzyMatchReleaseTokens";
             var normalizedTitle = releaseTokens.CleanMovieTitle().StripSpaces();
@@ -1312,6 +1092,8 @@ namespace NzbDrone.Core.Movies
                 // SM-4: Return explicit 0 score instead of null movie to prevent potential null ref errors
                 return (movie, 0);
             }
+
+            credits ??= _creditService.GetAllCreditsForMovieMetadata(movie.MovieMetadata.Value.Id) ?? new List<Credit>();
 
             // Remove performer and character names from the normalized title to improve matching accuracy
             foreach (var credit in credits)
@@ -1330,9 +1112,399 @@ namespace NzbDrone.Core.Movies
             }
 
             var score = FuzzySharp.Fuzz.Ratio(normalizedTitle, movie.CleanTitle);
-            _logger.Info("{0}: Fuzzy matching release tokens '{1}' to movie {2}: {3}%", methodName, normalizedTitle, movie.ToString(), score);
+            _logger.Debug("{0}: Matching [{1}] to movie [{2}]: {3}%", methodName, normalizedTitle, movie.ToString(), score);
 
             return (movie, score);
+        }
+
+        /// <summary>Finds a movie by fuzzy title match among movies released in the given year.</summary>
+        /// <remarks>Compares the parsed title (cleaned, with the release year appended) against each candidate's clean title. The year is included on both sides so a spurious leading tag only shifts similarity by its own length rather than also desynchronizing the year suffix. A margin over the runner-up score disambiguates same-year near-duplicates.</remarks>
+        /// <param name="title">The release title to match. Will be normalized.</param>
+        /// <param name="year">A parsed, reliable release year (1800 or later).</param>
+        /// <returns>The single best matching movie, or null if none clears the threshold with sufficient margin.</returns>
+        public Movie FindFuzzyMovieByYear(string title, int year)
+        {
+            var methodName = "FindFuzzyMovieByYear";
+            var normalizedTitle = $"{title.CleanMovieTitle().StripSpaces()}{year}";
+
+            var threshold = _configService.WhisparrFuzzyTitleMatchingThreshold;
+            if (threshold < 70)
+            {
+                _logger.Trace("{0}: Fuzzy match disabled with a threshold of {1}", methodName, threshold);
+                return null;
+            }
+
+            var candidates = _movieRepository.FindByYear(ItemType.Movie, year) ?? new List<Movie>();
+
+            var titleSequel = GetSequelToken(title);
+
+            var matches = new List<(Movie Movie, int Score)>();
+            foreach (var movie in candidates)
+            {
+                // "Taboo 2" scores ~95 against "Taboo", so without this the fuzzy pass happily grabs the wrong entry whenever only one of a numbered pair is in the library.
+                if (GetSequelToken(movie.Title) != titleSequel)
+                {
+                    _logger.Trace("{0}: Skipping [{1}] - sequel number does not match the release", methodName, movie.ToString());
+                    continue;
+                }
+
+                // Prefer the pipeline's pre-cleaned title; fall back to cleaning Title if CleanTitle was never populated (e.g. a movie added without a metadata refresh).
+                var cleanCandidate = !string.IsNullOrWhiteSpace(movie.CleanTitle)
+                    ? movie.CleanTitle.CleanMovieTitle().StripSpaces()
+                    : movie.Title?.CleanMovieTitle().StripSpaces();
+
+                if (string.IsNullOrWhiteSpace(cleanCandidate))
+                {
+                    continue;
+                }
+
+                // Candidate titles already carry the release year, so compare title-only on both sides.
+                var candidateTitle = $"{cleanCandidate}{year}";
+
+                var score = FuzzySharp.Fuzz.Ratio(normalizedTitle, candidateTitle);
+                _logger.Debug("{0}: Matching [{1}] to movie [{2}]: {3}%", methodName, normalizedTitle, movie.ToString(), score);
+
+                if (score >= threshold)
+                {
+                    matches.Add((Movie: movie, Score: score));
+                }
+            }
+
+            if (matches.Count == 0)
+            {
+                return null;
+            }
+
+            var sorted = matches.OrderByDescending(m => m.Score).ToList();
+            var highest = sorted[0];
+
+            // If another candidate is within the margin, the match is ambiguous (e.g. same title from two studios) - don't guess.
+            if (sorted.Count > 1 && highest.Score - sorted[1].Score < FuzzyMovieMatchMargin)
+            {
+                _logger.Trace("{0}: Ambiguous fuzzy match, top [{1}] score {2} within margin of runner-up {3}", methodName, highest.Movie.Title, highest.Score, sorted[1].Score);
+                return null;
+            }
+
+            _logger.Trace("{0}: Returning fuzzy matched movie [{1} - {2}] with score {3}", methodName, highest.Movie.Title, highest.Movie.ForeignId, highest.Score);
+            return highest.Movie;
+        }
+
+        /// <summary>Extracts the trailing sequel/volume number from a title, normalizing roman numerals to their arabic value.</summary>
+        /// <returns>The number, or null when the title does not end in one.</returns>
+        private static int? GetSequelToken(string title)
+        {
+            if (title.IsNullOrWhiteSpace())
+            {
+                return null;
+            }
+
+            var match = SequelTokenRegex.Match(title.Trim());
+            if (!match.Success)
+            {
+                return null;
+            }
+
+            var token = match.Groups["token"].Value;
+
+            if (int.TryParse(token, out var arabic))
+            {
+                return arabic;
+            }
+
+            return RomanSequelTokens.TryGetValue(token.ToLowerInvariant(), out var roman) ? roman : null;
+        }
+
+        /// <summary> Return a single movie from a list or throw an exception if multiple movies are found. </summary>
+        /// <param name="movies">The list of movies to evaluate.</param>
+        /// <returns>The single movie if found; otherwise, null.</returns>
+        private static Movie ReturnSingleMovieOrThrow(List<Movie> movies)
+        {
+            if (movies.Count == 0)
+            {
+                return null;
+            }
+
+            if (movies.Count == 1)
+            {
+                return movies[0];
+            }
+
+            throw new MultipleMoviesFoundException(movies, "Expected one movie, but found {0}. Matching movies: {1}", movies.Count, string.Join(",", movies));
+        }
+
+        private static bool IsConfidentDatelessMatch(Movie movie, MovieParseMatchType matchType, string parsedMovieTitle, bool search)
+        {
+            switch (matchType)
+            {
+                case MovieParseMatchType.StashId:
+                case MovieParseMatchType.Title:
+                    return true;
+
+                // Only from a search, where the result must be the searched scene: from RSS a catalogue that is missing the
+                // real scene would hand the release to another scene whose title happens to be in the name
+                case MovieParseMatchType.Episode: // scene code and title both in the release name
+                    return search;
+                case MovieParseMatchType.PerformerTitle:
+                    return search && movie.MovieMetadata.Value.Credits
+                                          .Select(c => Parser.Parser.NormalizeEpisodeTitle(c.Performer?.Name ?? c.PersonName))
+                                          .Any(p => ContainsWords(parsedMovieTitle, p));
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsDatelessTitleMatch(Movie movie, string parsedMovieTitle, string foreignId)
+        {
+            if (foreignId.IsNotNullOrWhiteSpace() && foreignId == movie.ForeignId)
+            {
+                return true;
+            }
+
+            var cleanTitle = Parser.Parser.NormalizeEpisodeTitle(movie.Title);
+
+            return cleanTitle.IsNotNullOrWhiteSpace() &&
+                   (parsedMovieTitle.Equals(cleanTitle) || Parser.Parser.StripSpaces(parsedMovieTitle).Equals(Parser.Parser.StripSpaces(cleanTitle)));
+        }
+
+        private static bool ContainsDatelessTitle(Movie movie, string parsedMovieTitle, string foreignId)
+        {
+            return IsDatelessTitleMatch(movie, parsedMovieTitle, foreignId) ||
+                   ContainsWords(parsedMovieTitle, Parser.Parser.NormalizeEpisodeTitle(movie.Title));
+        }
+
+        // Whole words only, so "Alex" isn't found in "Alexander"
+        private static bool ContainsWords(string text, string words)
+        {
+            return text.IsNotNullOrWhiteSpace() &&
+                   words.IsNotNullOrWhiteSpace() &&
+                   Regex.IsMatch(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(words) + @"(?![\p{L}\p{N}])", RegexOptions.None, RegexDefaults.Timeout);
+        }
+
+        /// <summary> Remove the movie resources cache for a specific cache key. </summary>
+        /// <param name="cacheKey">The cache key to remove.</param>
+        /// <returns>void</returns>
+        private void RemoveMovieResourcesCache(string cacheKey)
+        {
+            var movieResourcesCache = _cacheManager.FindCache(_cacheName);
+            if (movieResourcesCache != null)
+            {
+                movieResourcesCache.Remove(cacheKey);
+            }
+        }
+
+        /// <summary> Find a movie by studio foreign ID and release date. </summary>
+        /// <param name="studioForeignId">The foreign ID of the studio.</param>
+        /// <param name="releaseDate">The release date of the movie.</param>
+        /// <param name="releaseTokens">The release tokens associated with the movie.</param>
+        /// <param name="foreignId">The foreign ID of the movie.</param>
+        /// <param name="episode">The episode information, if applicable.</param>
+        /// <param name="interactiveSearch">Indicates whether the search is interactive. Weak matches for releases without a date or episode are only accepted from an interactive search.</param>
+        /// <param name="search">Indicates whether the release came from a search for a scene, which only keeps a result for the searched scene. Without one (RSS sync, a lookup by name) a release without a date or episode is only matched on an exact title or StashId.</param>
+        /// <remarks> This method employs fuzzy matching techniques to find the best match based on the provided parameters. </remarks>
+        /// <returns>The movie object if found; otherwise, null.</returns>
+        private Movie FindByStudioAndReleaseDate(string studioForeignId, string releaseDate, string releaseTokens, string foreignId, string episode, bool interactiveSearch, bool search)
+        {
+            var methodName = "FindByStudioAndReleaseDate";
+            if (string.IsNullOrEmpty(studioForeignId))
+            {
+                _logger.Debug($"{methodName}: Studio ForeignID is null or empty.");
+                studioForeignId = string.Empty;
+            }
+
+            if (string.IsNullOrEmpty(releaseDate))
+            {
+                _logger.Debug($"{methodName}: Release Date is null or empty.");
+                releaseDate = string.Empty;
+            }
+
+            if (string.IsNullOrEmpty(releaseTokens))
+            {
+                _logger.Debug($"{methodName}: Release Tokens is null or empty.");
+                releaseTokens = string.Empty;
+            }
+
+            var movies = new List<Movie>();
+            var verifyDate = false;
+            var verifyEpisode = false;
+            var datelessRelease = false;
+
+            var hasReleaseDate = releaseDate.IsNotNullOrWhiteSpace();
+
+            if (hasReleaseDate)
+            {
+                _logger.Debug("{0}: DB query for for movies for Studio ForeignID: [{1}] and Date: [{2}].", methodName, studioForeignId, releaseDate);
+                movies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate) ?? new List<Movie>();
+            }
+
+            // Try fuzzy release token matching if we've made it this far
+            // Use Levenshtein Distance to find the closest match above 80%
+            var fuzzyMatchMoviesWithScores = new List<(Movie Movie, int Score)>();
+            var fuzzyTitleMatchingThreshold = _configService.WhisparrFuzzyTitleMatchingThreshold;
+            if (fuzzyTitleMatchingThreshold >= 70)
+            {
+                _logger.Trace("Fuzzy match running with a score of {1}", fuzzyTitleMatchingThreshold);
+
+                foreach (var movie in movies)
+                {
+                    var fuzzyStudioTitle = movie.MovieMetadata.Value.StudioTitle;
+                    var fuzzyReleaseDate = movie.MovieMetadata.Value.ReleaseDate;
+                    if (fuzzyStudioTitle.IsNullOrWhiteSpace() || fuzzyReleaseDate.IsNullOrWhiteSpace())
+                    {
+                        // We don't want to match unless studio was properly matched up, false positives
+                        // Passion-HD trips this a lot
+                        _logger.Trace("{0}: Skipping fuzzy match for movie {1} due to missing studio or release date", methodName, movie.ToString());
+                        continue;
+                    }
+
+                    var fuzzyMatch = FuzzyMatchReleaseTokens(releaseTokens, movie);
+
+                    if (fuzzyMatch.Score >= fuzzyTitleMatchingThreshold)
+                    {
+                        fuzzyMatchMoviesWithScores.Add(fuzzyMatch);
+                    }
+                }
+            }
+            else
+            {
+                _logger.Trace("Fuzzy match disabled with a threshold of {1}", fuzzyTitleMatchingThreshold);
+            }
+
+            if (fuzzyMatchMoviesWithScores.Any())
+            {
+                // There can be only one
+                var highest = fuzzyMatchMoviesWithScores.OrderByDescending(m => m.Score).First();
+                _logger.Trace("{0}: Returning fuzzy matched movie [{1} - {2}]", methodName, highest.Movie.Title, highest.Movie.ForeignId);
+                return highest.Movie;
+            }
+
+            if (hasReleaseDate)
+            {
+                // Already queried above for the fuzzy pass, which does not mutate the list,
+                // so the same studio and date would return the same rows a second time.
+
+                // movies with release date if missing day
+                if (releaseDate.EndsWith("-01"))
+                {
+                    var monthMovies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate.Substring(0, releaseDate.Length - 3));
+                    if (monthMovies != null && monthMovies.Any())
+                    {
+                        movies.AddRange(monthMovies);
+                    }
+                }
+
+                // movies with release date if missing day
+                if (releaseDate.EndsWith("-01-01"))
+                {
+                    var yearMovies = _movieRepository.FindByStudioAndDate(studioForeignId, releaseDate.Substring(0, releaseDate.Length - 6));
+                    if (yearMovies != null && yearMovies.Any())
+                    {
+                        movies.AddRange(yearMovies);
+                    }
+                }
+
+                // Requires a higher level of matching if we had to fallback to studio only
+                if (movies == null || !movies.Any())
+                {
+                    movies = _movieRepository.GetByStudioForeignId(studioForeignId);
+                    verifyDate = true;
+                }
+
+                // WhisparrAutoMatchOnDate enabled and only one match, return it
+                // Only applies when the date query itself found the match (verifyDate=false means we didn't fall back to studio-only)
+                if (_configService.WhisparrAutoMatchOnDate && movies.Count == 1 && !verifyDate)
+                {
+                    _logger.Debug("{0}: WhisparrAutoMatchOnDate enabled, returning single movie match by studio and date.", methodName);
+                    return movies[0];
+                }
+            }
+            else
+            {
+                // Requires a higher level of matching if we had to fallback to studio only
+                movies = _movieRepository.GetByStudioForeignId(studioForeignId);
+
+                // Episode releases (Studio.E1234.Title) are verified against the scene code.
+                // Releases with neither date nor episode ("Studio - Title - Performers") are verified by match confidence below.
+                verifyEpisode = episode.IsNotNullOrWhiteSpace();
+                datelessRelease = !verifyEpisode;
+            }
+
+            if (movies == null || !movies.Any())
+            {
+                return null;
+            }
+
+            // Movies with more than one movieFile is in the list, so filter to only one
+            movies = movies.DistinctBy(movie => movie.Id).ToList();
+            var parsedMovieTitle = Parser.Parser.NormalizeEpisodeTitle(releaseTokens);
+
+            // Without a date the whole studio catalogue is searched. Outside a search only an exact title or StashId is trusted, so only
+            // those scenes are compared, without loading any credits. An automatic search compares the scenes whose title is in the
+            // release name as whole words, the only ones a confident match can come from.
+            if (datelessRelease && !interactiveSearch)
+            {
+                movies = movies.Where(m => search ? ContainsDatelessTitle(m, parsedMovieTitle, foreignId) : IsDatelessTitleMatch(m, parsedMovieTitle, foreignId)).ToList();
+            }
+
+            if (parsedMovieTitle.IsNotNullOrWhiteSpace() || foreignId.IsNotNullOrWhiteSpace())
+            {
+                var matches = MatchMovies(parsedMovieTitle, releaseDate, foreignId, episode, movies, verifyDate, verifyEpisode);
+
+                _logger.Debug("{0}: Found {1} matches for Studio ForeignID: {2}, Date: {3}, Parsed Title: {4}, ForeignID: {5}",
+                            methodName,
+                            matches.Count,
+                            studioForeignId,
+                            releaseDate,
+                            parsedMovieTitle,
+                            foreignId);
+
+                // SM-3: Multiple matches for a release with a date or episode are disambiguated using the fuzzy score
+                // instead of failing, but only when one scene is a clear, confident winner. Dateless releases still
+                // require a single confident match (below).
+                if (matches.Count > 1 && !datelessRelease)
+                {
+                    var cleanReleaseTokens = releaseTokens.CleanMovieTitle().StripSpaces();
+                    var ranked = matches
+                        .Select(m => new { Movie = m.Key, Score = FuzzySharp.Fuzz.Ratio(cleanReleaseTokens, m.Key.CleanTitle ?? string.Empty) })
+                        .OrderByDescending(x => x.Score)
+                        .ToList();
+
+                    if (ranked[0].Score >= 70 && ranked[0].Score > ranked[1].Score)
+                    {
+                        _logger.Debug("{0}: Multiple matches found ({1}), disambiguated to {2} with score {3}", methodName, matches.Count, ranked[0].Movie, ranked[0].Score);
+                        return ranked[0].Movie;
+                    }
+
+                    _logger.Debug("{0}: Multiple matches found ({1}), no clear winner (best score {2})", methodName, matches.Count, ranked[0].Score);
+                }
+
+                if (matches.Count == 1)
+                {
+                    var match = matches.First();
+
+                    // Without a date the whole studio catalogue is searched, so only accept a match automatically when the scene
+                    // title itself is in the release name. Weaker matches (performers / characters only, title contained without
+                    // performer) need a human: they are only accepted from an interactive search.
+                    if (datelessRelease && !interactiveSearch && !IsConfidentDatelessMatch(match.Key, match.Value, parsedMovieTitle, search))
+                    {
+                        _logger.Debug("{0}: Match {1} [{2}] for dateless release '{3}' is not confident enough to use automatically, interactive search required.",
+                            methodName,
+                            match.Key,
+                            match.Value,
+                            parsedMovieTitle);
+
+                        return null;
+                    }
+
+                    return match.Key;
+                }
+            }
+
+            _logger.Debug("{0}: Failed to find a match.  Studio ForeignID: {1}, Date: {2}",
+                methodName,
+                studioForeignId,
+                releaseDate);
+
+            return null;
         }
     }
 }

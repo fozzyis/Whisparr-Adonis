@@ -1,31 +1,70 @@
-import React, { useCallback, useEffect } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import ClientSideCollectionAppState from 'App/State/ClientSideCollectionAppState';
-import ReleasesAppState from 'App/State/ReleasesAppState';
+import throttle from 'lodash/throttle';
+import React, {
+  RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { ListChildComponentProps, VariableSizeList } from 'react-window';
 import Alert from 'Components/Alert';
+import TextInput from 'Components/Form/TextInput';
 import Icon from 'Components/Icon';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import FilterMenu from 'Components/Menu/FilterMenu';
 import PageMenuButton from 'Components/Menu/PageMenuButton';
 import Column from 'Components/Table/Column';
-import Table from 'Components/Table/Table';
-import TableBody from 'Components/Table/TableBody';
+import { Filter as AppStateFilter } from 'Filters/Filter';
+import useMeasure from 'Helpers/Hooks/useMeasure';
 import { align, icons, kinds, sortDirections } from 'Helpers/Props';
-import { fetchMovieBlocklist } from 'Store/Actions/movieBlocklistActions';
-import { fetchMovieHistory } from 'Store/Actions/movieHistoryActions';
-import {
-  fetchReleases,
-  grabRelease,
-  setReleasesFilter,
-  setReleasesSort,
-} from 'Store/Actions/releaseActions';
-import createClientSideCollectionSelector from 'Store/Selectors/createClientSideCollectionSelector';
+import { SortDirection } from 'Helpers/Props/sortDirections';
+import { InputChanged } from 'typings/inputs';
+import Release from 'typings/Release';
 import getErrorMessage from 'Utilities/Object/getErrorMessage';
 import translate from 'Utilities/String/translate';
 import InteractiveSearchFilterModal from './InteractiveSearchFilterModal';
 import InteractiveSearchPayload from './InteractiveSearchPayload';
 import InteractiveSearchRow from './InteractiveSearchRow';
-import styles from './InteractiveSearch.css';
+import InteractiveSearchTableHeader from './InteractiveSearchTableHeader';
+import { RELEASE_FILTERS } from './releaseFilters';
+import { setReleasesFilter, setReleasesSort } from './releaseOptionsStore';
+import { useReleases } from './useReleases';
+import styles from './InteractiveSearch.module.css';
+
+const ESTIMATED_ROW_HEIGHT = 35;
+
+interface RowItemData {
+  items: Release[];
+  searchPayload: InteractiveSearchPayload;
+  setRowHeight: (index: number, height: number) => void;
+}
+
+function Row({
+  index,
+  style,
+  data,
+}: Readonly<ListChildComponentProps<RowItemData>>) {
+  const { items, searchPayload, setRowHeight } = data;
+
+  if (index >= items.length) {
+    return null;
+  }
+
+  const item = items[index];
+
+  return (
+    <InteractiveSearchRow
+      key={`${item.indexerId}-${item.guid}`}
+      index={index}
+      style={style}
+      setRowHeight={setRowHeight}
+      {...item}
+      searchPayload={searchPayload}
+    />
+  );
+}
 
 const columns: Column[] = [
   {
@@ -122,63 +161,118 @@ const columns: Column[] = [
 
 interface InteractiveSearchProps {
   searchPayload: InteractiveSearchPayload;
+  scrollerRef: RefObject<HTMLDivElement | null>;
 }
 
-function InteractiveSearch({ searchPayload }: InteractiveSearchProps) {
+function InteractiveSearch({
+  searchPayload,
+  scrollerRef,
+}: Readonly<InteractiveSearchProps>) {
+  const [filter, setFilter] = useState('');
+
   const {
+    items,
+    totalItems,
     isFetching,
     isPopulated,
     error,
-    items,
-    totalItems,
     selectedFilterKey,
-    filters,
-    customFilters,
     sortKey,
     sortDirection,
-  }: ReleasesAppState & ClientSideCollectionAppState = useSelector(
-    createClientSideCollectionSelector('releases')
+    customFilters,
+  } = useReleases(searchPayload, filter);
+
+  const listRef = useRef<VariableSizeList<RowItemData>>(null);
+  const listOuterRef = useRef<HTMLDivElement>(null);
+  const rowHeights = useRef<number[]>([]);
+  const [measureRef, bounds] = useMeasure();
+  const [viewportHeight, setViewportHeight] = useState(0);
+
+  const setRowHeight = useCallback((index: number, height: number) => {
+    if (rowHeights.current[index] === height) {
+      return;
+    }
+
+    rowHeights.current[index] = height;
+    listRef.current?.resetAfterIndex(index);
+  }, []);
+
+  const getRowHeight = useCallback((index: number) => {
+    return rowHeights.current[index] ?? ESTIMATED_ROW_HEIGHT;
+  }, []);
+
+  useLayoutEffect(() => {
+    listRef.current?.resetAfterIndex(0);
+  }, [items]);
+
+  // The modal body is what scrolls, not the list, so the list is sized to the
+  // modal's viewport and follows its scroll position.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+
+    if (!scroller) {
+      return;
+    }
+
+    const updateHeight = () => setViewportHeight(scroller.clientHeight);
+
+    updateHeight();
+
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(scroller);
+
+    return () => observer.disconnect();
+  }, [scrollerRef]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+
+    if (!scroller) {
+      return;
+    }
+
+    const handleScroll = throttle(() => {
+      const outer = listOuterRef.current;
+
+      if (!outer) {
+        return;
+      }
+
+      const scrolled =
+        scroller.getBoundingClientRect().top -
+        outer.getBoundingClientRect().top;
+
+      listRef.current?.scrollTo(Math.max(0, scrolled));
+    }, 10);
+
+    scroller.addEventListener('scroll', handleScroll);
+
+    return () => {
+      handleScroll.cancel();
+      scroller.removeEventListener('scroll', handleScroll);
+    };
+  }, [scrollerRef]);
+
+  const itemData = useMemo<RowItemData>(
+    () => ({ items, searchPayload, setRowHeight }),
+    [items, searchPayload, setRowHeight]
   );
 
-  const dispatch = useDispatch();
+  const handleFilterChange = useCallback(({ value }: InputChanged<string>) => {
+    setFilter(value);
+  }, []);
 
   const handleFilterSelect = useCallback(
     (selectedFilterKey: string | number) => {
-      dispatch(setReleasesFilter({ selectedFilterKey }));
+      setReleasesFilter(selectedFilterKey);
     },
-    [dispatch]
+    []
   );
 
   const handleSortPress = useCallback(
-    (sortKey: string, sortDirection?: string) => {
-      dispatch(setReleasesSort({ sortKey, sortDirection }));
+    (sortKey: string, sortDirection?: SortDirection) => {
+      setReleasesSort(sortKey, sortDirection);
     },
-    [dispatch]
-  );
-
-  const handleGrabPress = useCallback(
-    (payload: object) => {
-      dispatch(grabRelease(payload));
-    },
-    [dispatch]
-  );
-
-  useEffect(
-    () => {
-      // Only fetch releases if they are not already being fetched and not yet populated.
-
-      if (!isFetching && !isPopulated) {
-        dispatch(fetchReleases(searchPayload));
-
-        const { movieId } = searchPayload;
-
-        if (movieId) {
-          dispatch(fetchMovieBlocklist({ movieId }));
-          dispatch(fetchMovieHistory({ movieId }));
-        }
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
@@ -186,15 +280,24 @@ function InteractiveSearch({ searchPayload }: InteractiveSearchProps) {
 
   return (
     <div>
-      <div className={styles.filterMenuContainer}>
+      <div className={styles.filterRow}>
+        <div className={styles.filterInput}>
+          <TextInput
+            name="releaseFilter"
+            value={filter}
+            placeholder={translate('FilterReleasesPlaceholder')}
+            onChange={handleFilterChange}
+          />
+        </div>
+
         <FilterMenu
           alignMenu={align.RIGHT}
           selectedFilterKey={selectedFilterKey}
-          filters={filters}
+          filters={RELEASE_FILTERS as unknown as AppStateFilter[]}
           customFilters={customFilters}
           buttonComponent={PageMenuButton}
           filterModalConnectorComponent={InteractiveSearchFilterModal}
-          filterModalConnectorComponentProps={{ type: 'movies' }}
+          filterModalConnectorComponentProps={{ searchPayload }}
           onFilterSelect={handleFilterSelect}
         />
       </div>
@@ -229,25 +332,31 @@ function InteractiveSearch({ searchPayload }: InteractiveSearchProps) {
       ) : null}
 
       {isPopulated && !!items.length ? (
-        <Table
-          columns={columns}
-          sortKey={sortKey}
-          sortDirection={sortDirection}
-          onSortPress={handleSortPress}
-        >
-          <TableBody>
-            {items.map((item) => {
-              return (
-                <InteractiveSearchRow
-                  key={`${item.indexerId}-${item.guid}`}
-                  {...item}
-                  searchPayload={searchPayload}
-                  onGrabPress={handleGrabPress}
-                />
-              );
-            })}
-          </TableBody>
-        </Table>
+        <div className={styles.tableContainer}>
+          <div ref={measureRef} className={styles.table}>
+            <InteractiveSearchTableHeader
+              columns={columns}
+              sortKey={sortKey}
+              sortDirection={sortDirection}
+              onSortPress={handleSortPress}
+            />
+
+            <VariableSizeList<RowItemData>
+              ref={listRef}
+              outerRef={listOuterRef}
+              style={{ width: '100%', height: '100%', overflow: 'visible' }}
+              width={bounds.width}
+              height={viewportHeight}
+              itemCount={items.length}
+              itemSize={getRowHeight}
+              estimatedItemSize={ESTIMATED_ROW_HEIGHT}
+              itemData={itemData}
+              overscanCount={20}
+            >
+              {Row}
+            </VariableSizeList>
+          </div>
+        </div>
       ) : null}
 
       {totalItems !== items.length && !!items.length ? (

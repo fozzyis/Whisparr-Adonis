@@ -16,7 +16,7 @@ import translate from 'Utilities/String/translate';
 import NamingOption from './NamingOption';
 import TokenCase from './TokenCase';
 import TokenSeparator from './TokenSeparator';
-import styles from './NamingModal.css';
+import styles from './NamingModal.module.css';
 
 const separatorOptions: { key: TokenSeparator; value: string }[] = [
   {
@@ -117,13 +117,7 @@ const movieTokens = [
   { token: '{Movie TitleThe}', example: "Movie's Title, The", footNote: true },
   {
     token: '{Movie CleanTitleThe}',
-    example: 'Movies Title, The',
-    footNote: true,
-  },
-  { token: '{Movie OriginalTitle}', example: 'Τίτλος ταινίας', footNote: true },
-  {
-    token: '{Movie CleanOriginalTitle}',
-    example: 'Τίτλος ταινίας',
+    example: 'Movies Title The',
     footNote: true,
   },
   { token: '{Movie TitleFirstCharacter}', example: 'M' },
@@ -133,15 +127,18 @@ const movieTokens = [
     example: 'The Movie Collection',
     footNote: true,
   },
-  { token: '{Movie Certification}', example: 'R' },
   { token: '{Release Year}', example: '2009' },
 ];
 
 const sceneTokens = [
-  { token: '{Scene Title}', example: "Scene's Title" },
-  { token: '{Scene CleanTitle}', example: 'Scenes Title' },
-  { token: '{Scene CleanTitleNoSeasonEpisode}', example: 'Scenes Title' },
-  { token: '{Scene TitleThe}', example: "Scene's Title, The" },
+  { token: '{Scene Title}', example: "Scene's Title", footNote: true },
+  { token: '{Scene CleanTitle}', example: 'Scenes Title', footNote: true },
+  {
+    token: '{Scene CleanTitleNoSeasonEpisode}',
+    example: 'Scenes Title',
+    footNote: true,
+  },
+  { token: '{Scene TitleThe}', example: "Scene's Title, The", footNote: true },
   { token: '{Scene TitleFirstCharacter}', example: 'S' },
   {
     token: '{Scene Performers}',
@@ -191,6 +188,7 @@ const sceneTokens = [
   },
 
   { token: '{Release Date}', example: '2009-02-04' },
+  { token: '{Release Year}', example: '2009' },
   { token: '{Release ShortDate}', example: '09 02 04' },
   { token: '{Scene Code}', example: '12345' },
 ];
@@ -245,7 +243,11 @@ const editionTokens = [
 
 const customFormatTokens = [
   { token: '{Custom Formats}', example: 'Surround Sound x264' },
-  { token: '{Custom Format:FormatName}', example: 'AMZN' },
+  {
+    token: '{Custom Format:FormatName}',
+    example: 'Surround Sound',
+    footNote: true,
+  },
 ];
 
 const originalTokens = [
@@ -342,7 +344,7 @@ function NamingModal(props: NamingModalProps) {
   return (
     <Modal isOpen={isOpen} onModalClose={onModalClose}>
       <ModalContent onModalClose={onModalClose}>
-        <ModalHeader>{translate('movieFileNameTokens')}</ModalHeader>
+        <ModalHeader>{translate('FileNameTokens')}</ModalHeader>
 
         <ModalBody>
           <div className={styles.namingSelectContainer}>
@@ -449,18 +451,24 @@ function NamingModal(props: NamingModalProps) {
             <div>
               <FieldSet legend={translate('Scene')}>
                 <div className={styles.groups}>
-                  {sceneTokens.map(({ token, example }) => {
+                  {sceneTokens.map(({ token, example, footNote }) => {
                     return (
                       <NamingOption
                         key={token}
                         token={token}
                         example={example}
+                        footNote={footNote}
                         tokenSeparator={tokenSeparator}
                         tokenCase={tokenCase}
                         onPress={handleOptionPress}
                       />
                     );
                   })}
+                </div>
+
+                <div className={styles.footNote}>
+                  <Icon className={styles.icon} name={icons.FOOTNOTE} />
+                  <InlineMarkdown data={translate('SceneFootNote')} />
                 </div>
               </FieldSet>
 
@@ -590,18 +598,24 @@ function NamingModal(props: NamingModalProps) {
 
               <FieldSet legend={translate('CustomFormats')}>
                 <div className={styles.groups}>
-                  {customFormatTokens.map(({ token, example }) => {
+                  {customFormatTokens.map(({ token, example, footNote }) => {
                     return (
                       <NamingOption
                         key={token}
                         token={token}
                         example={example}
+                        footNote={footNote}
                         tokenSeparator={tokenSeparator}
                         tokenCase={tokenCase}
                         onPress={handleOptionPress}
                       />
                     );
                   })}
+                </div>
+
+                <div className={styles.footNote}>
+                  <Icon className={styles.icon} name={icons.FOOTNOTE} />
+                  <InlineMarkdown data={translate('CustomFormatFootNote')} />
                 </div>
               </FieldSet>
 

@@ -1,15 +1,14 @@
-import { Error } from 'App/State/AppSectionState';
+import { ApiError } from 'Utilities/Fetch/fetchJson';
 
-function getErrorMessage(xhr: Error | undefined, fallbackErrorMessage = '') {
-  if (!xhr || !xhr.responseJSON) {
+function getErrorMessage(
+  error: ApiError | undefined | null,
+  fallbackErrorMessage = ''
+) {
+  if (!error?.statusBody) {
     return fallbackErrorMessage;
   }
 
-  if ('message' in xhr.responseJSON && xhr.responseJSON.message) {
-    return xhr.responseJSON.message;
-  }
-
-  return fallbackErrorMessage;
+  return error.statusBody.message ?? fallbackErrorMessage;
 }
 
 export default getErrorMessage;

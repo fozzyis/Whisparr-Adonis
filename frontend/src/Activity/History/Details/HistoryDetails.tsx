@@ -1,11 +1,10 @@
 import React from 'react';
-import { useSelector } from 'react-redux';
 import DescriptionList from 'Components/DescriptionList/DescriptionList';
 import DescriptionListItem from 'Components/DescriptionList/DescriptionListItem';
 import DescriptionListItemDescription from 'Components/DescriptionList/DescriptionListItemDescription';
 import DescriptionListItemTitle from 'Components/DescriptionList/DescriptionListItemTitle';
 import Link from 'Components/Link/Link';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import {
   DownloadFailedHistory,
   DownloadFolderImportedHistory,
@@ -21,7 +20,7 @@ import formatAge from 'Utilities/Number/formatAge';
 import formatBytes from 'Utilities/Number/formatBytes';
 import formatCustomFormatScore from 'Utilities/Number/formatCustomFormatScore';
 import translate from 'Utilities/String/translate';
-import styles from './HistoryDetails.css';
+import styles from './HistoryDetails.module.css';
 
 interface HistoryDetailsProps {
   eventType: HistoryEventType;
@@ -33,9 +32,7 @@ interface HistoryDetailsProps {
 function HistoryDetails(props: HistoryDetailsProps) {
   const { eventType, sourceTitle, data, downloadId } = props;
 
-  const { shortDateFormat, timeFormat } = useSelector(
-    createUISettingsSelector()
-  );
+  const { shortDateFormat, timeFormat, timeZone } = useUiSettingsValues();
 
   if (eventType === 'grabbed') {
     const {
@@ -104,7 +101,9 @@ function HistoryDetails(props: HistoryDetailsProps) {
         {customFormatScore && customFormatScore !== '0' ? (
           <DescriptionListItem
             title={translate('CustomFormatScore')}
-            data={formatCustomFormatScore(parseInt(customFormatScore))}
+            data={formatCustomFormatScore(
+              Number.parseInt(customFormatScore, 10)
+            )}
           />
         ) : null}
 
@@ -158,6 +157,7 @@ function HistoryDetails(props: HistoryDetailsProps) {
           <DescriptionListItem
             title={translate('PublishedDate')}
             data={formatDateTime(publishedDate, shortDateFormat, timeFormat, {
+              timeZone,
               includeSeconds: true,
             })}
           />
@@ -230,7 +230,9 @@ function HistoryDetails(props: HistoryDetailsProps) {
         {customFormatScore && customFormatScore !== '0' ? (
           <DescriptionListItem
             title={translate('CustomFormatScore')}
-            data={formatCustomFormatScore(parseInt(customFormatScore))}
+            data={formatCustomFormatScore(
+              Number.parseInt(customFormatScore, 10)
+            )}
           />
         ) : null}
 
@@ -301,7 +303,9 @@ function HistoryDetails(props: HistoryDetailsProps) {
         {customFormatScore && customFormatScore !== '0' ? (
           <DescriptionListItem
             title={translate('CustomFormatScore')}
-            data={formatCustomFormatScore(parseInt(customFormatScore))}
+            data={formatCustomFormatScore(
+              Number.parseInt(customFormatScore, 10)
+            )}
           />
         ) : null}
 

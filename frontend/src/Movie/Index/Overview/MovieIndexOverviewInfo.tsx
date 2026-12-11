@@ -1,8 +1,7 @@
 import React, { useMemo } from 'react';
-import { useSelector } from 'react-redux';
 import { IconName } from 'Components/Icon';
 import { icons } from 'Helpers/Props';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import dimensions from 'Styles/Variables/dimensions';
 import QualityProfile from 'typings/QualityProfile';
 import UiSettings from 'typings/Settings/UiSettings';
@@ -10,7 +9,7 @@ import formatDateTime from 'Utilities/Date/formatDateTime';
 import getRelativeDate from 'Utilities/Date/getRelativeDate';
 import formatBytes from 'Utilities/Number/formatBytes';
 import MovieIndexOverviewInfoRow from './MovieIndexOverviewInfoRow';
-import styles from './MovieIndexOverviewInfo.css';
+import styles from './MovieIndexOverviewInfo.module.css';
 
 interface RowProps {
   name: string;
@@ -41,7 +40,10 @@ interface MovieIndexOverviewInfoProps {
   sortKey: string;
 }
 
-const infoRowHeight = parseInt(dimensions.movieIndexOverviewInfoRowHeight);
+const infoRowHeight = Number.parseInt(
+  dimensions.movieIndexOverviewInfoRowHeight,
+  10
+);
 
 const rows = [
   {
@@ -151,7 +153,7 @@ function getInfoRowProps(
 function MovieIndexOverviewInfo(props: MovieIndexOverviewInfoProps) {
   const height = props.height;
 
-  const uiSettings = useSelector(createUISettingsSelector());
+  const uiSettings = useUiSettingsValues();
 
   let shownRows = 1;
   const maxRows = Math.floor(height / (infoRowHeight + 4));

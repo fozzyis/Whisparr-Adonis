@@ -17,27 +17,6 @@ namespace NzbDrone.Core.Messaging.Events
         private readonly TaskFactory _taskFactory;
         private readonly Dictionary<string, object> _eventSubscribers;
 
-        private class EventSubscribers<TEvent>
-            where TEvent : class, IEvent
-        {
-            public IHandle<TEvent>[] _syncHandlers;
-            public IHandleAsync<TEvent>[] _asyncHandlers;
-            public IHandleAsync<IEvent>[] _globalHandlers;
-
-            public EventSubscribers(IServiceFactory serviceFactory)
-            {
-                _syncHandlers = serviceFactory.BuildAll<IHandle<TEvent>>()
-                                              .OrderBy(GetEventHandleOrder)
-                                              .ToArray();
-
-                _globalHandlers = serviceFactory.BuildAll<IHandleAsync<IEvent>>()
-                                              .ToArray();
-
-                _asyncHandlers = serviceFactory.BuildAll<IHandleAsync<TEvent>>()
-                                               .ToArray();
-            }
-        }
-
         public EventAggregator(Logger logger, IServiceFactory serviceFactory)
         {
             _logger = logger;
@@ -53,34 +32,42 @@ namespace NzbDrone.Core.Messaging.Events
 
             var eventName = GetEventName(@event.GetType());
 
-            /*
-                        int workerThreads;
-                        int completionPortThreads;
-                        ThreadPool.GetAvailableThreads(out workerThreads, out completionPortThreads);
-
-                        int maxCompletionPortThreads;
-                        int maxWorkerThreads;
-                        ThreadPool.GetMaxThreads(out maxWorkerThreads, out maxCompletionPortThreads);
-
-
-                        int minCompletionPortThreads;
-                        int minWorkerThreads;
-                        ThreadPool.GetMinThreads(out minWorkerThreads, out minCompletionPortThreads);
-
-                        _logger.Warn("Thread pool state WT:{0} PT:{1}  MAXWT:{2} MAXPT:{3} MINWT:{4} MINPT:{5}", workerThreads, completionPortThreads, maxWorkerThreads, maxCompletionPortThreads, minWorkerThreads, minCompletionPortThreads);
-            */
+            if (_serviceFactory.IsDisposed)
+            {
+                _logger.Debug("Event {0} dropped, container is disposed", eventName);
+                return;
+            }
 
             _logger.Trace("Publishing {0}", eventName);
 
+            // Resolve subscribers outside the lock to avoid deadlock:
+            // DI resolution can trigger constructor logging (NLog), and ProgressMessageTarget
+            // calls PublishEvent while holding the NLog Target lock. If we hold _eventSubscribers
+            // during DI resolution, we get: NLog lock → _eventSubscribers (thread A) vs
+            // _eventSubscribers → DI → NLog lock (thread B) = deadlock.
             EventSubscribers<TEvent> subscribers;
             lock (_eventSubscribers)
             {
-                if (!_eventSubscribers.TryGetValue(eventName, out var target))
-                {
-                    _eventSubscribers[eventName] = target = new EventSubscribers<TEvent>(_serviceFactory);
-                }
+                _eventSubscribers.TryGetValue(eventName, out var cached);
+                subscribers = cached as EventSubscribers<TEvent>;
+            }
 
-                subscribers = target as EventSubscribers<TEvent>;
+            if (subscribers == null)
+            {
+                var newSubscribers = new EventSubscribers<TEvent>(_serviceFactory);
+
+                lock (_eventSubscribers)
+                {
+                    if (!_eventSubscribers.TryGetValue(eventName, out var cached))
+                    {
+                        _eventSubscribers[eventName] = newSubscribers;
+                        subscribers = newSubscribers;
+                    }
+                    else
+                    {
+                        subscribers = cached as EventSubscribers<TEvent>;
+                    }
+                }
             }
 
             // call synchronous handlers first.
@@ -106,7 +93,8 @@ namespace NzbDrone.Core.Messaging.Events
                 _taskFactory.StartNew(() =>
                 {
                     handlerLocal.HandleAsync(@event);
-                }, TaskCreationOptions.PreferFairness)
+                },
+                TaskCreationOptions.PreferFairness)
                 .LogExceptions();
             }
 
@@ -119,19 +107,10 @@ namespace NzbDrone.Core.Messaging.Events
                     _logger.Trace("{0} ~> {1}", eventName, handlerLocal.GetType().Name);
                     handlerLocal.HandleAsync(@event);
                     _logger.Trace("{0} <~ {1}", eventName, handlerLocal.GetType().Name);
-                }, TaskCreationOptions.PreferFairness)
+                },
+                TaskCreationOptions.PreferFairness)
                 .LogExceptions();
             }
-        }
-
-        private static string GetEventName(Type eventType)
-        {
-            if (!eventType.IsGenericType)
-            {
-                return eventType.Name;
-            }
-
-            return string.Format("{0}<{1}>", eventType.Name.Remove(eventType.Name.IndexOf('`')), eventType.GetGenericArguments()[0].Name);
         }
 
         internal static int GetEventHandleOrder<TEvent>(IHandle<TEvent> eventHandler)
@@ -152,6 +131,37 @@ namespace NzbDrone.Core.Messaging.Events
             }
 
             return (int)attribute.EventHandleOrder;
+        }
+
+        private static string GetEventName(Type eventType)
+        {
+            if (!eventType.IsGenericType)
+            {
+                return eventType.Name;
+            }
+
+            return string.Format("{0}<{1}>", eventType.Name.Remove(eventType.Name.IndexOf('`')), eventType.GetGenericArguments()[0].Name);
+        }
+
+        private sealed class EventSubscribers<TEvent>
+            where TEvent : class, IEvent
+        {
+            public IHandle<TEvent>[] _syncHandlers;
+            public IHandleAsync<TEvent>[] _asyncHandlers;
+            public IHandleAsync<IEvent>[] _globalHandlers;
+
+            public EventSubscribers(IServiceFactory serviceFactory)
+            {
+                _syncHandlers = serviceFactory.BuildAll<IHandle<TEvent>>()
+                                              .OrderBy(GetEventHandleOrder)
+                                              .ToArray();
+
+                _globalHandlers = serviceFactory.BuildAll<IHandleAsync<IEvent>>()
+                                              .ToArray();
+
+                _asyncHandlers = serviceFactory.BuildAll<IHandleAsync<TEvent>>()
+                                               .ToArray();
+            }
         }
     }
 }

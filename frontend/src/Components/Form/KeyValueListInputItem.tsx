@@ -1,8 +1,9 @@
 import React, { useCallback } from 'react';
 import IconButton from 'Components/Link/IconButton';
 import { icons } from 'Helpers/Props';
+import translate from 'Utilities/String/translate';
 import TextInput from './TextInput';
-import styles from './KeyValueListInputItem.css';
+import styles from './KeyValueListInputItem.module.css';
 
 interface KeyValueListInputItemProps {
   index: number;
@@ -28,7 +29,7 @@ function KeyValueListInputItem({
   onRemove,
   onFocus,
   onBlur,
-}: KeyValueListInputItemProps): JSX.Element {
+}: KeyValueListInputItemProps): React.JSX.Element {
   const handleKeyChange = useCallback(
     ({ value: keyValue }: { value: string }) => {
       onChange(index, { key: keyValue, value });
@@ -77,6 +78,7 @@ function KeyValueListInputItem({
         {isNew ? null : (
           <IconButton
             name={icons.REMOVE}
+            aria-label={translate('Remove')}
             tabIndex={-1}
             onPress={handleRemovePress}
           />

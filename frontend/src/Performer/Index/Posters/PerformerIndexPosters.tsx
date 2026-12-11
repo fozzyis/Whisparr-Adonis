@@ -1,26 +1,32 @@
 import { throttle } from 'lodash';
 import React, { RefObject, useEffect, useMemo, useRef, useState } from 'react';
-import { useSelector } from 'react-redux';
 import { FixedSizeGrid as Grid, GridChildComponentProps } from 'react-window';
-import { createSelector } from 'reselect';
-import AppState from 'App/State/AppState';
 import useMeasure from 'Helpers/Hooks/useMeasure';
 import { SortDirection } from 'Helpers/Props/sortDirections';
+import { usePerformerIndexOption } from 'Performer/Index/performerIndexOptionsStore';
 import PerformerIndexPoster from 'Performer/Index/Posters/PerformerIndexPoster';
 import Performer from 'Performer/Performer';
 import dimensions from 'Styles/Variables/dimensions';
 import getIndexOfFirstCharacter from 'Utilities/Array/getIndexOfFirstCharacter';
 
-const bodyPadding = parseInt(dimensions.pageContentBodyPadding);
-const bodyPaddingSmallScreen = parseInt(
-  dimensions.pageContentBodyPaddingSmallScreen
+const bodyPadding = Number.parseInt(dimensions.pageContentBodyPadding, 10);
+const bodyPaddingSmallScreen = Number.parseInt(
+  dimensions.pageContentBodyPaddingSmallScreen,
+  10
 );
-const columnPadding = parseInt(dimensions.movieIndexColumnPadding);
-const columnPaddingSmallScreen = parseInt(
-  dimensions.movieIndexColumnPaddingSmallScreen
+const columnPadding = Number.parseInt(dimensions.movieIndexColumnPadding, 10);
+const columnPaddingSmallScreen = Number.parseInt(
+  dimensions.movieIndexColumnPaddingSmallScreen,
+  10
 );
-const progressBarHeight = parseInt(dimensions.progressBarSmallHeight);
-const detailedProgressBarHeight = parseInt(dimensions.progressBarMediumHeight);
+const progressBarHeight = Number.parseInt(
+  dimensions.progressBarSmallHeight,
+  10
+);
+const detailedProgressBarHeight = Number.parseInt(
+  dimensions.progressBarMediumHeight,
+  10
+);
 
 const ADDITIONAL_COLUMN_COUNT: Record<string, number> = {
   small: 3,
@@ -46,26 +52,17 @@ interface PerformerIndexPostersProps {
   sortDirection?: SortDirection;
   jumpToCharacter?: string;
   scrollTop?: number;
-  scrollerRef: RefObject<HTMLElement>;
+  scrollerRef: RefObject<HTMLElement | null>;
   isSelectMode: boolean;
   isSmallScreen: boolean;
 }
-
-const performerIndexSelector = createSelector(
-  (state: AppState) => state.performers.posterOptions,
-  (posterOptions) => {
-    return {
-      posterOptions,
-    };
-  }
-);
 
 function Cell({
   columnIndex,
   rowIndex,
   style,
   data,
-}: GridChildComponentProps<CellItemData>): JSX.Element | null {
+}: GridChildComponentProps<CellItemData> & {}): React.JSX.Element | null {
   const { layout, items, sortKey, isSelectMode } = data;
 
   const { columnCount, padding, posterWidth, posterHeight } = layout;
@@ -86,7 +83,7 @@ function Cell({
       }}
     >
       <PerformerIndexPoster
-        performerId={performer.id}
+        performer={performer}
         sortKey={sortKey}
         isSelectMode={isSelectMode}
         posterWidth={posterWidth}
@@ -100,19 +97,15 @@ function getWindowScrollTopPosition() {
   return document.documentElement.scrollTop || document.body.scrollTop || 0;
 }
 
-export default function PerformerIndexPosters(
-  props: PerformerIndexPostersProps
-) {
-  const {
-    scrollerRef,
-    items,
-    sortKey,
-    jumpToCharacter,
-    isSelectMode,
-    isSmallScreen,
-  } = props;
-
-  const { posterOptions } = useSelector(performerIndexSelector);
+function PerformerIndexPosters({
+  scrollerRef,
+  items,
+  sortKey,
+  jumpToCharacter,
+  isSelectMode,
+  isSmallScreen,
+}: PerformerIndexPostersProps) {
+  const posterOptions = usePerformerIndexOption('posterOptions');
   const ref = useRef<Grid>(null);
   const [measureRef, bounds] = useMeasure();
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -133,9 +126,7 @@ export default function PerformerIndexPosters(
     () => Math.max(Math.floor(size.width / columnWidth), 1),
     [size, columnWidth]
   );
-  const padding = props.isSmallScreen
-    ? columnPaddingSmallScreen
-    : columnPadding;
+  const padding = isSmallScreen ? columnPaddingSmallScreen : columnPadding;
   const posterWidth = columnWidth - padding * 2;
   const posterHeight = Math.ceil((250 / 170) * posterWidth);
 
@@ -281,3 +272,5 @@ export default function PerformerIndexPosters(
     </div>
   );
 }
+
+export default PerformerIndexPosters;

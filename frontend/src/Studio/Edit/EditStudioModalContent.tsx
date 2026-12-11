@@ -1,211 +1,328 @@
-import React, { Component } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppDimensions } from 'App/appStore';
 import Form from 'Components/Form/Form';
 import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
 import FormLabel from 'Components/Form/FormLabel';
 import Button from 'Components/Link/Button';
-import SpinnerButton from 'Components/Link/SpinnerButton';
+import SpinnerErrorButton from 'Components/Link/SpinnerErrorButton';
 import ModalBody from 'Components/Modal/ModalBody';
 import ModalContent from 'Components/Modal/ModalContent';
 import ModalFooter from 'Components/Modal/ModalFooter';
 import ModalHeader from 'Components/Modal/ModalHeader';
+import { useMovieMonitorAvailability } from 'Helpers/Hooks/useMovieMonitorAvailability';
 import { inputTypes } from 'Helpers/Props';
-import type { Image } from 'Movie/Movie';
+import selectSettings from 'Helpers/selectSettings';
+import Studio from 'Studio/Studio';
 import StudioLogo from 'Studio/StudioLogo';
+import { useSaveStudio } from 'Studio/useStudio';
+import { InputChanged } from 'typings/inputs';
 import translate from 'Utilities/String/translate';
-import styles from './EditStudioModalContent.css';
+import styles from './EditStudioModalContent.module.css';
 
-interface StudioEditItem {
-  monitored: object;
-  moviesMonitored: object;
-  afterDate: object;
-  qualityProfileId: object;
-  rootFolderPath: object;
-  tags: object;
-  searchTitle: object;
-  searchOnAdd: object;
-  // Add more fields as needed for type safety
-}
-
-interface EditStudioModalContentProps {
-  studioId: number;
-  title: string;
-  overview?: string;
-  images: Image[];
-  item: StudioEditItem;
-  isSaving: boolean;
-  isPathChanging: boolean;
-  isSmallScreen: boolean;
-  onInputChange: (e: unknown) => void;
-  onSavePress: (arg: boolean) => void;
+export interface EditStudioModalContentProps {
+  studio: Studio;
   onModalClose: () => void;
-  [key: string]: unknown;
 }
 
-class EditStudioModalContent extends Component<EditStudioModalContentProps> {
-  onSavePress = () => {
-    this.props.onSavePress(false);
-  };
+function EditStudioModalContent({
+  studio,
+  onModalClose,
+}: Readonly<EditStudioModalContentProps>) {
+  const { isSmallScreen } = useAppDimensions();
 
-  render() {
-    const {
-      title,
-      images,
-      overview,
-      item,
-      isSaving,
-      onInputChange,
-      onModalClose,
-      isSmallScreen,
-      ...otherProps
-    } = this.props;
+  const [monitored, setMonitored] = useState(studio.monitored);
+  const [moviesMonitored, setMoviesMonitored] = useState(
+    studio.moviesMonitored
+  );
+  const [whisparrMonitorNewItems, setWhisparrMonitorNewItems] = useState(
+    studio.whisparrMonitorNewItems
+  );
+  const [afterDate, setAfterDate] = useState(studio.afterDate ?? '');
+  const [qualityProfileId, setQualityProfileId] = useState(
+    studio.qualityProfileId
+  );
+  const [rootFolderPath, setRootFolderPath] = useState(studio.rootFolderPath);
+  const [tags, setTags] = useState(studio.tags ?? []);
+  const [searchTitle, setSearchTitle] = useState(studio.searchTitle ?? '');
+  const [searchOnAdd, setSearchOnAdd] = useState(studio.searchOnAdd);
 
-    const {
-      monitored,
-      moviesMonitored,
-      afterDate,
-      qualityProfileId,
-      rootFolderPath,
-      tags,
-      searchTitle,
-      searchOnAdd,
-    } = item;
+  const saveStudio = useSaveStudio();
 
-    // Helper to safely get .value from item fields
-    const getValue = (field: unknown, fallback: unknown) =>
-      field && typeof field === 'object' && 'value' in field
-        ? (field as { value: unknown }).value
-        : fallback;
+  // The fields the user has actually touched. Sent as a patch over the studio
+  // on save, and handed to selectSettings so it can mark them pending.
+  const pendingChanges = useMemo(() => {
+    const changes: Partial<Studio> = {};
 
-    return (
-      <ModalContent onModalClose={onModalClose}>
-        <ModalHeader>
-          {translate('Edit')} - {title}
-        </ModalHeader>
+    if (monitored !== studio.monitored) {
+      changes.monitored = monitored;
+    }
 
-        <ModalBody>
-          <div className={styles.container}>
-            {!isSmallScreen && (
-              <div className={styles.poster}>
-                <StudioLogo
-                  className={styles.poster}
-                  images={images}
-                  size={250}
+    if (moviesMonitored !== studio.moviesMonitored) {
+      changes.moviesMonitored = moviesMonitored;
+    }
+
+    if (whisparrMonitorNewItems !== studio.whisparrMonitorNewItems) {
+      changes.whisparrMonitorNewItems = whisparrMonitorNewItems;
+    }
+
+    if (afterDate !== (studio.afterDate ?? '')) {
+      changes.afterDate = afterDate;
+    }
+
+    if (qualityProfileId !== studio.qualityProfileId) {
+      changes.qualityProfileId = qualityProfileId;
+    }
+
+    if (rootFolderPath !== studio.rootFolderPath) {
+      changes.rootFolderPath = rootFolderPath;
+    }
+
+    if (JSON.stringify(tags) !== JSON.stringify(studio.tags ?? [])) {
+      changes.tags = tags;
+    }
+
+    if (searchTitle !== (studio.searchTitle ?? '')) {
+      changes.searchTitle = searchTitle;
+    }
+
+    if (searchOnAdd !== studio.searchOnAdd) {
+      changes.searchOnAdd = searchOnAdd;
+    }
+
+    return changes;
+  }, [
+    monitored,
+    moviesMonitored,
+    whisparrMonitorNewItems,
+    afterDate,
+    qualityProfileId,
+    rootFolderPath,
+    tags,
+    searchTitle,
+    searchOnAdd,
+    studio,
+  ]);
+
+  const { settings, validationErrors, validationWarnings } = useMemo(() => {
+    return selectSettings(
+      {
+        monitored: studio.monitored,
+        moviesMonitored: studio.moviesMonitored,
+        whisparrMonitorNewItems: studio.whisparrMonitorNewItems,
+        afterDate: studio.afterDate ?? '',
+        qualityProfileId: studio.qualityProfileId,
+        rootFolderPath: studio.rootFolderPath,
+        tags: studio.tags ?? [],
+        searchTitle: studio.searchTitle ?? '',
+        searchOnAdd: studio.searchOnAdd,
+      },
+      pendingChanges,
+      saveStudio.error
+    );
+  }, [studio, pendingChanges, saveStudio.error]);
+
+  // Movie monitoring only means something when the metadata source can supply
+  // movies at all, so the toggle follows the configured source. When the
+  // source is set but this studio isn't linked to it on stashdb.org the toggle
+  // stays visible and disabled, with the reason underneath it.
+  const {
+    isSupported: isMovieMonitorSupported,
+    isLinked: isMovieMonitorLinked,
+    unavailableMessage: movieMonitorUnavailableMessage,
+  } = useMovieMonitorAvailability('studio', studio.tmdbId, studio.tpdbId);
+
+  // A studio can already be monitored and later lose its link, so leave the
+  // toggle usable in that direction — otherwise there'd be no way to clear a
+  // value the server now rejects on every save.
+  const isMovieMonitorDisabled = !isMovieMonitorLinked && !moviesMonitored;
+
+  const handleInputChange = useCallback(({ name, value }: InputChanged) => {
+    switch (name) {
+      case 'monitored':
+        setMonitored(value as boolean);
+        break;
+      case 'moviesMonitored':
+        setMoviesMonitored(value as boolean);
+        break;
+      case 'whisparrMonitorNewItems':
+        setWhisparrMonitorNewItems(value as boolean);
+        break;
+      case 'afterDate':
+        setAfterDate(value as string);
+        break;
+      case 'qualityProfileId':
+        setQualityProfileId(value as number);
+        break;
+      case 'rootFolderPath':
+        setRootFolderPath(value as string);
+        break;
+      case 'tags':
+        setTags(value as number[]);
+        break;
+      case 'searchTitle':
+        setSearchTitle(value as string);
+        break;
+      case 'searchOnAdd':
+        setSearchOnAdd(value as boolean);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  const handleSavePress = useCallback(() => {
+    saveStudio.mutate({ ...studio, ...pendingChanges });
+  }, [saveStudio, studio, pendingChanges]);
+
+  useEffect(() => {
+    if (saveStudio.isSuccess) {
+      onModalClose();
+    }
+  }, [saveStudio.isSuccess, onModalClose]);
+
+  return (
+    <ModalContent onModalClose={onModalClose}>
+      <ModalHeader>
+        {translate('Edit')} - {studio.title}
+      </ModalHeader>
+
+      <ModalBody>
+        <div className={styles.container}>
+          {isSmallScreen ? null : (
+            <div className={styles.poster}>
+              <StudioLogo
+                className={styles.poster}
+                images={studio.images}
+                size={250}
+                title={studio.title}
+              />
+            </div>
+          )}
+
+          <div className={styles.info}>
+            <Form
+              validationErrors={validationErrors}
+              validationWarnings={validationWarnings}
+            >
+              <FormGroup>
+                <FormLabel>{translate('MonitoredScene')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.CHECK}
+                  name="monitored"
+                  helpText={translate('MonitoredStudioHelpText')}
+                  {...settings.monitored}
+                  onChange={handleInputChange}
                 />
-              </div>
-            )}
+              </FormGroup>
 
-            <div className={styles.info}>
-              <div className={styles.overview}>{overview}</div>
-
-              <Form {...otherProps}>
-                <FormGroup>
-                  <FormLabel>{translate('MonitoredScene')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.CHECK}
-                    name="monitored"
-                    helpText={translate('MonitoredStudioHelpText')}
-                    {...monitored}
-                    onChange={onInputChange}
-                  />
-                </FormGroup>
+              {isMovieMonitorSupported ? (
                 <FormGroup>
                   <FormLabel>{translate('MonitoredMovie')}</FormLabel>
                   <FormInputGroup
                     type={inputTypes.CHECK}
                     name="moviesMonitored"
                     helpText={translate('MonitoredStudioMovieHelpText')}
-                    {...moviesMonitored}
-                    onChange={onInputChange}
+                    helpTextWarning={movieMonitorUnavailableMessage}
+                    isDisabled={isMovieMonitorDisabled}
+                    {...settings.moviesMonitored}
+                    onChange={handleInputChange}
                   />
                 </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('MonitorAfter')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.DATE}
-                    name="afterDate"
-                    helpText={translate('MonitorAfterStudioHelpText')}
-                    {...afterDate}
-                    value={
-                      getValue(afterDate, '') as string | number | string[]
-                    }
-                    onChange={onInputChange}
-                  />
-                </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('QualityProfile')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.QUALITY_PROFILE_SELECT}
-                    helpText={translate('StudioQualityProfileHelpText')}
-                    name="qualityProfileId"
-                    {...qualityProfileId}
-                    value={getValue(qualityProfileId, '') as string | number}
-                    onChange={onInputChange}
-                  />
-                </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('RootFolder')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.ROOT_FOLDER_SELECT}
-                    name="rootFolderPath"
-                    {...rootFolderPath}
-                    value={getValue(rootFolderPath, '') as string | undefined}
-                    includeMissingValue={false}
-                    onChange={onInputChange}
-                  />
-                </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('Tags')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.TAG}
-                    name="tags"
-                    onChange={onInputChange}
-                    {...tags}
-                    value={getValue(tags, []) as string[]}
-                  />
-                </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('SearchTitle')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.TEXT}
-                    name="searchTitle"
-                    onChange={onInputChange}
-                    {...searchTitle}
-                    value={
-                      getValue(searchTitle, '') as string | number | string[]
-                    }
-                  />
-                </FormGroup>
-                <FormGroup>
-                  <FormLabel>{translate('SearchOnAdd')}</FormLabel>
-                  <FormInputGroup
-                    type={inputTypes.CHECK}
-                    name="searchOnAdd"
-                    helpText={translate('SearchOnAddStudioHelpText')}
-                    {...searchOnAdd}
-                    value={
-                      getValue(searchOnAdd, false) as
-                        | string
-                        | boolean
-                        | null
-                        | undefined
-                    }
-                    onChange={onInputChange}
-                  />
-                </FormGroup>
-              </Form>
-            </div>
+              ) : null}
+
+              <FormGroup>
+                <FormLabel>{translate('WhisparrMonitorNewItems')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.CHECK}
+                  name="whisparrMonitorNewItems"
+                  helpText={translate('WhisparrMonitorNewItemsEntityHelpText')}
+                  {...settings.whisparrMonitorNewItems}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('MonitorAfter')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.DATE}
+                  name="afterDate"
+                  helpText={translate('MonitorAfterStudioHelpText')}
+                  {...settings.afterDate}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('QualityProfile')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.QUALITY_PROFILE_SELECT}
+                  name="qualityProfileId"
+                  helpText={translate('StudioQualityProfileHelpText')}
+                  {...settings.qualityProfileId}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('RootFolder')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.ROOT_FOLDER_SELECT}
+                  name="rootFolderPath"
+                  {...settings.rootFolderPath}
+                  includeMissingValue={false}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('Tags')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.TAG}
+                  name="tags"
+                  {...settings.tags}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('SearchTitle')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.TEXT}
+                  name="searchTitle"
+                  {...settings.searchTitle}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+
+              <FormGroup>
+                <FormLabel>{translate('SearchOnAdd')}</FormLabel>
+                <FormInputGroup
+                  type={inputTypes.CHECK}
+                  name="searchOnAdd"
+                  helpText={translate('SearchOnAddStudioHelpText')}
+                  {...settings.searchOnAdd}
+                  onChange={handleInputChange}
+                />
+              </FormGroup>
+            </Form>
           </div>
-        </ModalBody>
-        <ModalFooter>
-          <Button onPress={onModalClose}>{translate('Cancel')}</Button>
-          <SpinnerButton isSpinning={isSaving} onPress={this.onSavePress}>
-            {translate('Save')}
-          </SpinnerButton>
-        </ModalFooter>
-      </ModalContent>
-    );
-  }
+        </div>
+      </ModalBody>
+
+      <ModalFooter>
+        <Button onPress={onModalClose}>{translate('Cancel')}</Button>
+
+        <SpinnerErrorButton
+          error={saveStudio.error}
+          isSpinning={saveStudio.isPending}
+          onPress={handleSavePress}
+        >
+          {translate('Save')}
+        </SpinnerErrorButton>
+      </ModalFooter>
+    </ModalContent>
+  );
 }
 
 export default EditStudioModalContent;

@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Internal;
@@ -8,6 +10,9 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Lifecycle;
+using NzbDrone.Core.Movies;
+using NzbDrone.Core.Movies.Performers;
+using NzbDrone.Core.Movies.Studios;
 using Whisparr.Http;
 using Whisparr.Http.Validation;
 
@@ -24,6 +29,9 @@ namespace Whisparr.Api.V3.System
         private readonly IMainDatabase _database;
         private readonly ILifecycleService _lifecycleService;
         private readonly IDeploymentInfoProvider _deploymentInfoProvider;
+        private readonly IMovieMetadataService _movieMetadataService;
+        private readonly IPerformerService _performerService;
+        private readonly IStudioService _studioService;
         private readonly EndpointDataSource _endpointData;
         private readonly DfaGraphWriter _graphWriter;
         private readonly DuplicateEndpointDetector _detector;
@@ -36,6 +44,9 @@ namespace Whisparr.Api.V3.System
                                 IMainDatabase database,
                                 ILifecycleService lifecycleService,
                                 IDeploymentInfoProvider deploymentInfoProvider,
+                                IMovieMetadataService movieMetadataService,
+                                IPerformerService performerService,
+                                IStudioService studioService,
                                 EndpointDataSource endpoints,
                                 DfaGraphWriter graphWriter,
                                 DuplicateEndpointDetector detector)
@@ -48,6 +59,9 @@ namespace Whisparr.Api.V3.System
             _database = database;
             _lifecycleService = lifecycleService;
             _deploymentInfoProvider = deploymentInfoProvider;
+            _movieMetadataService = movieMetadataService;
+            _performerService = performerService;
+            _studioService = studioService;
             _endpointData = endpoints;
             _graphWriter = graphWriter;
             _detector = detector;
@@ -88,11 +102,17 @@ namespace Whisparr.Api.V3.System
                 PackageVersion = _deploymentInfoProvider.PackageVersion,
                 PackageAuthor = _deploymentInfoProvider.PackageAuthor,
                 PackageUpdateMechanism = _deploymentInfoProvider.PackageUpdateMechanism,
-                PackageUpdateMechanismMessage = _deploymentInfoProvider.PackageUpdateMechanismMessage
+                PackageUpdateMechanismMessage = _deploymentInfoProvider.PackageUpdateMechanismMessage,
+                MovieCount = _movieMetadataService.CountByType(ItemType.Movie),
+                SceneCount = _movieMetadataService.CountByType(ItemType.Scene),
+                PerformerCount = _performerService.Count(),
+                StudioCount = _studioService.Count()
             };
         }
 
         [HttpGet("routes")]
+        [Produces("text/plain")]
+        [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
         public IActionResult GetRoutes()
         {
             using (var sw = new StringWriter())
@@ -104,23 +124,23 @@ namespace Whisparr.Api.V3.System
         }
 
         [HttpGet("routes/duplicate")]
-        public object DuplicateRoutes()
+        public Dictionary<string, List<string>> DuplicateRoutes()
         {
             return _detector.GetDuplicateEndpoints(_endpointData);
         }
 
         [HttpPost("shutdown")]
-        public object Shutdown()
+        public SystemShutdownResource Shutdown()
         {
             Task.Factory.StartNew(() => _lifecycleService.Shutdown());
-            return new { ShuttingDown = true };
+            return new SystemShutdownResource { ShuttingDown = true };
         }
 
         [HttpPost("restart")]
-        public object Restart()
+        public SystemRestartResource Restart()
         {
             Task.Factory.StartNew(() => _lifecycleService.Restart());
-            return new { Restarting = true };
+            return new SystemRestartResource { Restarting = true };
         }
     }
 }

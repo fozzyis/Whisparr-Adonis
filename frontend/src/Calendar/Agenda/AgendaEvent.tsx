@@ -1,18 +1,17 @@
 import classNames from 'classnames';
 import moment from 'moment';
 import React, { useMemo } from 'react';
-import { useSelector } from 'react-redux';
-import AppState from 'App/State/AppState';
+import { useQueueItemForMovie } from 'Activity/Queue/Details/useQueueDetails';
+import { useCalendarOptions } from 'Calendar/calendarOptionsStore';
 import CalendarEventQueueDetails from 'Calendar/Events/CalendarEventQueueDetails';
 import getStatusStyle from 'Calendar/getStatusStyle';
 import Icon from 'Components/Icon';
 import Link from 'Components/Link/Link';
 import { icons, kinds } from 'Helpers/Props';
-import useMovieFile from 'MovieFile/useMovieFile';
-import { createQueueItemSelectorForHook } from 'Store/Selectors/createQueueItemSelector';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useSingleMovieFile } from 'MovieFile/useMovieFile';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import translate from 'Utilities/String/translate';
-import styles from './AgendaEvent.css';
+import styles from './AgendaEvent.module.css';
 
 interface AgendaEventProps {
   id: number;
@@ -46,16 +45,12 @@ function AgendaEvent({
   hasFile,
   grabbed,
   showDate,
-}: AgendaEventProps) {
-  const movieFile = useMovieFile(movieFileId);
-  const queueItem = useSelector(createQueueItemSelectorForHook(id));
-  const { longDateFormat, enableColorImpairedMode } = useSelector(
-    createUISettingsSelector()
-  );
+}: Readonly<AgendaEventProps>) {
+  const { data: movieFile } = useSingleMovieFile(movieFileId);
+  const queueItem = useQueueItemForMovie(id);
+  const { longDateFormat, enableColorImpairedMode } = useUiSettingsValues();
 
-  const { showMovieInformation, showCutoffUnmetIcon } = useSelector(
-    (state: AppState) => state.calendar.options
-  );
+  const { showMovieInformation, showCutoffUnmetIcon } = useCalendarOptions();
 
   const { eventDate, eventTitle, releaseIcon } = useMemo(() => {
     if (physicalRelease && sortDate.isSame(moment(physicalRelease), 'day')) {
@@ -101,7 +96,7 @@ function AgendaEvent({
 
   return (
     <div className={styles.event}>
-      <Link className={styles.underlay} to={link} />
+      <Link className={styles.underlay} to={link} aria-label={title} />
 
       <div className={styles.overlay}>
         <div className={styles.date}>

@@ -1,12 +1,20 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import translate from 'Utilities/String/translate';
 import { CoverType, Image } from './Movie';
-import styles from './MovieImage.css';
+import styles from './MovieImage.module.css';
 
 function findImage(images: Image[], coverType: CoverType) {
   const preferred = images.find((image) => image.coverType === coverType);
   if (preferred) return preferred;
 
   const fallbacks = ['logo', 'clearlogo', 'poster'];
+
   for (const fb of fallbacks) {
     const found = images.find((image) => image.coverType === fb);
     if (found) return found;
@@ -32,6 +40,7 @@ export interface MovieImageProps {
   size?: number;
   lazy?: boolean;
   overflow?: boolean;
+  title: string;
   onError?: () => void;
   onLoad?: () => void;
 }
@@ -47,6 +56,7 @@ function MovieImage({
   safeForWorkMode,
   size = 250,
   lazy = true,
+  title,
   onError,
   onLoad,
 }: MovieImageProps) {
@@ -55,6 +65,23 @@ function MovieImage({
   const image = useRef<Image | null>(null);
   const triedRemote = useRef(false);
 
+  const alt = useMemo(() => {
+    switch (coverType) {
+      case 'banner':
+        return `${title} ${translate('ImageBanner')}`;
+      case 'fanart':
+        return `${title} ${translate('ImageFanart')}`;
+      case 'screenshot':
+        return `${title} ${translate('ImageScreenshot')}`;
+      case 'headshot':
+        return `${title} ${translate('ImageHeadshot')}`;
+      case 'clearlogo':
+        return `${title} ${translate('ImageLogo')}`;
+      default:
+        return `${title} ${translate('ImagePoster')}`;
+    }
+  }, [title, coverType]);
+
   const handleLoad = useCallback(() => {
     setHasError(false);
     onLoad?.();
@@ -62,6 +89,7 @@ function MovieImage({
 
   const handleError = useCallback(() => {
     const nextImage = image.current;
+
     if (!triedRemote.current && nextImage?.remoteUrl) {
       triedRemote.current = true;
       setUrl(nextImage.remoteUrl);
@@ -101,12 +129,15 @@ function MovieImage({
   }, []);
 
   if (hasError || !url) {
-    return <img className={className} style={style} src={placeholder} />;
+    return (
+      <img alt={alt} className={className} style={style} src={placeholder} />
+    );
   }
 
   const blurClass = safeForWorkMode ? styles.blur : 'blur';
   return (
     <img
+      alt={alt}
       className={`${className ?? ''} ${blurClass}`}
       style={style}
       src={url ?? placeholder}

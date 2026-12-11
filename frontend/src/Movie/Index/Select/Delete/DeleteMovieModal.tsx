@@ -1,24 +1,31 @@
 import React from 'react';
 import Modal from 'Components/Modal/Modal';
+import { sizes } from 'Helpers/Props';
 import DeleteMovieModalContent from './DeleteMovieModalContent';
 
-interface DeleteMovieModalProps {
+export interface DeleteMovieModalProps {
   isOpen: boolean;
   movieIds: number[];
-  onModalClose(): void;
+  onDeletePress: (deleteFiles: boolean, addImportExclusion: boolean) => void;
+  onModalClose: () => void;
+  [key: string]: string | unknown;
 }
 
-function DeleteMovieModal(props: DeleteMovieModalProps) {
-  const { isOpen, movieIds, onModalClose } = props;
-
+export function DeleteMovieModal({
+  isOpen,
+  onModalClose,
+  movieIds,
+  onDeletePress,
+  ...otherProps
+}: DeleteMovieModalProps) {
   return (
-    <Modal isOpen={isOpen} onModalClose={onModalClose}>
+    <Modal isOpen={isOpen} size={sizes.MEDIUM} onModalClose={onModalClose}>
       <DeleteMovieModalContent
+        {...otherProps}
         movieIds={movieIds}
+        onDeletePress={onDeletePress}
         onModalClose={onModalClose}
       />
     </Modal>
   );
 }
-
-export default DeleteMovieModal;

@@ -11,7 +11,7 @@ import ModalFooter from 'Components/Modal/ModalFooter';
 import ModalHeader from 'Components/Modal/ModalHeader';
 import { inputTypes, kinds, sizes } from 'Helpers/Props';
 import translate from 'Utilities/String/translate';
-import styles from './RemoveQueueItemModal.css';
+import styles from './RemoveQueueItemModal.module.css';
 
 export interface RemovePressProps {
   remove: boolean;
@@ -27,15 +27,14 @@ interface RemoveQueueItemModalProps {
   canIgnore: boolean;
   isPending: boolean;
   selectedCount?: number;
+  downloadClient?: string;
   onRemovePress(props: RemovePressProps): void;
   onModalClose: () => void;
 }
 
 type RemovalMethod = 'removeFromClient' | 'changeCategory' | 'ignore';
 type BlocklistMethod =
-  | 'doNotBlocklist'
-  | 'blocklistAndSearch'
-  | 'blocklistOnly';
+  'doNotBlocklist' | 'blocklistAndSearch' | 'blocklistOnly';
 
 function RemoveQueueItemModal(props: RemoveQueueItemModalProps) {
   const {
@@ -45,6 +44,7 @@ function RemoveQueueItemModal(props: RemoveQueueItemModalProps) {
     canChangeCategory,
     isPending,
     selectedCount,
+    downloadClient,
     onRemovePress,
     onModalClose,
   } = props;
@@ -193,6 +193,18 @@ function RemoveQueueItemModal(props: RemoveQueueItemModalProps) {
                 value={removalMethod}
                 values={removalMethodOptions}
                 isDisabled={!canChangeCategory && !canIgnore}
+                helpText={
+                  !canChangeCategory && !canIgnore
+                    ? translate(
+                        'RemoveQueueItemRemovalMethodDisabledHelpText',
+                        {
+                          downloadClient: downloadClient
+                            ? downloadClient
+                            : translate('DownloadClient'),
+                        }
+                      )
+                    : undefined
+                }
                 helpTextWarning={translate(
                   'RemoveQueueItemRemovalMethodHelpTextWarning'
                 )}

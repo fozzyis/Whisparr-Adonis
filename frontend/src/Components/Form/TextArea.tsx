@@ -7,7 +7,7 @@ import React, {
   useRef,
 } from 'react';
 import { InputChanged } from 'typings/inputs';
-import styles from './TextArea.css';
+import styles from './TextArea.module.css';
 
 export interface TextAreaProps {
   className?: string;
@@ -39,9 +39,11 @@ function TextArea({
   onSelectionChange,
 }: TextAreaProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const selectionTimeout = useRef<ReturnType<typeof setTimeout>>();
-  const selectionStart = useRef<number | null>();
-  const selectionEnd = useRef<number | null>();
+  const selectionTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const selectionStart = useRef<number | null>(null);
+  const selectionEnd = useRef<number | null>(null);
   const isMouseTarget = useRef(false);
 
   const selectionChanged = useCallback(() => {

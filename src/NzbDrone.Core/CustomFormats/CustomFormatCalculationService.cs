@@ -20,7 +20,7 @@ namespace NzbDrone.Core.CustomFormats
         List<CustomFormat> ParseCustomFormat(MovieFile movieFile);
         List<CustomFormat> ParseCustomFormat(Blocklist blocklist, Movie movie);
         List<CustomFormat> ParseCustomFormat(MovieHistory history, Movie movie);
-        List<CustomFormat> ParseCustomFormat(LocalMovie localMovie);
+        List<CustomFormat> ParseCustomFormat(LocalMovie localMovie, string fileName);
     }
 
     public class CustomFormatCalculationService : ICustomFormatCalculationService
@@ -67,6 +67,7 @@ namespace NzbDrone.Core.CustomFormats
                 MovieTitles = new List<string>() { movie.Title },
                 SimpleReleaseTitle = parsed?.SimpleReleaseTitle ?? blocklist.SourceTitle.SimplifyReleaseTitle(),
                 ReleaseTitle = parsed?.ReleaseTitle ?? blocklist.SourceTitle,
+                Year = movie.Year,
                 Edition = parsed?.Edition,
                 Quality = blocklist.Quality,
                 Languages = blocklist.Languages,
@@ -97,6 +98,7 @@ namespace NzbDrone.Core.CustomFormats
                 MovieTitles = new List<string>() { movie.Title },
                 SimpleReleaseTitle = parsed?.SimpleReleaseTitle ?? history.SourceTitle.SimplifyReleaseTitle(),
                 ReleaseTitle = parsed?.ReleaseTitle ?? history.SourceTitle,
+                Year = movie.Year,
                 Edition = parsed?.Edition,
                 Quality = history.Quality,
                 Languages = history.Languages,
@@ -109,19 +111,24 @@ namespace NzbDrone.Core.CustomFormats
                 Movie = movie,
                 Size = size,
                 Languages = history.Languages,
-                IndexerFlags = indexerFlags
+                IndexerFlags = indexerFlags,
+
+                // Import and file events record a path rather than a release name, so give the
+                // specifications the file name to match on the same way the movie file does.
+                Filename = Path.GetFileName(history.SourceTitle)
             };
 
             return ParseCustomFormat(input);
         }
 
-        public List<CustomFormat> ParseCustomFormat(LocalMovie localMovie)
+        public List<CustomFormat> ParseCustomFormat(LocalMovie localMovie, string fileName)
         {
             var movieInfo = new ParsedMovieInfo
             {
                 MovieTitles = new List<string>() { localMovie.Movie.Title },
                 SimpleReleaseTitle = localMovie.SceneName.IsNotNullOrWhiteSpace() ? localMovie.SceneName.SimplifyReleaseTitle() : Path.GetFileName(localMovie.Path).SimplifyReleaseTitle(),
                 ReleaseTitle = localMovie.SceneName,
+                Year = localMovie.Movie.Year,
                 Quality = localMovie.Quality,
                 Edition = localMovie.Edition,
                 Languages = localMovie.Languages,
@@ -135,7 +142,7 @@ namespace NzbDrone.Core.CustomFormats
                 Size = localMovie.Size,
                 Languages = localMovie.Languages,
                 IndexerFlags = localMovie.IndexerFlags,
-                Filename = Path.GetFileName(localMovie.Path)
+                Filename = fileName
             };
 
             return ParseCustomFormat(input);
@@ -193,6 +200,7 @@ namespace NzbDrone.Core.CustomFormats
             {
                 MovieTitles = new List<string>() { movie.Title },
                 SimpleReleaseTitle = releaseTitle.SimplifyReleaseTitle(),
+                Year = movie.Year,
                 Quality = movieFile.Quality,
                 Languages = movieFile.Languages,
                 ReleaseGroup = movieFile.ReleaseGroup,

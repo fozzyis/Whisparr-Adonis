@@ -19,16 +19,16 @@ namespace NzbDrone.Core.Test.Datastore
         [SetUp]
         public void Setup()
         {
-            AssertionOptions.AssertEquivalencyUsing(options =>
-            {
-                options.Using<DateTime>(ctx => ctx.Subject.Should().BeCloseTo(ctx.Expectation.ToUniversalTime(), _dateTimePrecision)).WhenTypeIs<DateTime>();
-                return options;
-            });
+            AssertionConfiguration.Current.Equivalency.Modify(options =>
+                options.Using<DateTime>(ctx =>
+                        ctx.Subject.Should().BeCloseTo(ctx.Expectation.ToUniversalTime(), _dateTimePrecision))
+                    .WhenTypeIs<DateTime>());
 
             _basicList = Builder<ScheduledTask>
                 .CreateListOfSize(5)
                 .All()
                 .With(x => x.Id = 0)
+                .With(x => x.Interval = 1)
                 .BuildList();
         }
 
@@ -58,6 +58,25 @@ namespace NzbDrone.Core.Test.Datastore
         {
             Subject.InsertMany(_basicList);
             Subject.Count().Should().Be(_basicList.Count);
+        }
+
+        [Test]
+        public void should_be_able_to_get_count_matching_a_predicate()
+        {
+            _basicList[0].Interval = 5;
+            _basicList[1].Interval = 5;
+
+            Subject.InsertMany(_basicList);
+
+            Subject.Count(x => x.Interval == 5).Should().Be(2);
+        }
+
+        [Test]
+        public void should_get_count_of_zero_when_nothing_matches_the_predicate()
+        {
+            Subject.InsertMany(_basicList);
+
+            Subject.Count(x => x.Interval == 99).Should().Be(0);
         }
 
         [Test]
@@ -155,10 +174,23 @@ namespace NzbDrone.Core.Test.Datastore
         }
 
         [Test]
-        public void get_many_should_throw_if_not_all_found()
+        public void get_many_should_throw_model_not_found_if_not_all_found()
         {
             Subject.InsertMany(_basicList);
-            Assert.Throws<ApplicationException>(() => Subject.Get(new[] { 999 }));
+
+            var ex = Assert.Throws<ModelNotFoundException>(() => Subject.Get(new[] { _basicList[0].Id, 999 }));
+
+            ex.Message.Should().Contain("ID 999");
+        }
+
+        [Test]
+        public void get_many_should_return_distinct_models_for_duplicate_ids()
+        {
+            Subject.InsertMany(_basicList);
+
+            var id = _basicList[0].Id;
+
+            Subject.Get(new[] { id, id }).Select(x => x.Id).Should().BeEquivalentTo(new[] { id });
         }
 
         [Test]
@@ -292,12 +324,6 @@ namespace NzbDrone.Core.Test.Datastore
             Subject.All().Should().BeEmpty();
         }
 
-        [Test]
-        public void should_be_able_to_call_ToList_on_empty_queryable()
-        {
-            Subject.All().ToList().Should().BeEmpty();
-        }
-
         [TestCase(1, 2)]
         [TestCase(2, 2)]
         [TestCase(3, 1)]
@@ -324,6 +350,22 @@ namespace NzbDrone.Core.Test.Datastore
             data.PageSize.Should().Be(2);
             data.TotalRecords.Should().Be(_basicList.Count);
             data.Records.Should().BeEquivalentTo(_basicList.OrderByDescending(x => x.Id).Skip((page - 1) * 2).Take(2));
+        }
+
+        [TestCase(1, 2)]
+        [TestCase(2, 2)]
+        [TestCase(3, 1)]
+        public void get_paged_should_work_with_default_sort_keys(int page, int count)
+        {
+            Subject.InsertMany(_basicList);
+            var pageSpec = new PagingSpec<ScheduledTask>() { Page = page, PageSize = 2, SortKey = "Interval", SortDirection = SortDirection.Descending, DefaultSortKeys = new List<string> { "LastExecution" } };
+            var data = Subject.GetPaged(pageSpec);
+
+            data.Page.Should().Be(page);
+            data.PageSize.Should().Be(2);
+            data.TotalRecords.Should().Be(_basicList.Count);
+            data.Records.Should().BeEquivalentTo(_basicList.OrderByDescending(x => x.Interval).ThenBy(x => x.LastExecution).Skip((page - 1) * 2).Take(2));
+            data.Records.Should().NotBeEquivalentTo(_basicList.OrderByDescending(x => x.Interval).ThenByDescending(x => x.LastExecution).Skip((page - 1) * 2).Take(2));
         }
     }
 }

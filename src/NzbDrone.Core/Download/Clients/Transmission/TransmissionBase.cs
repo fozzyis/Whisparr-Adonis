@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using FluentValidation.Results;
 using NLog;
+using NzbDrone.Common;
 using NzbDrone.Common.Disk;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Http;
@@ -19,6 +20,8 @@ namespace NzbDrone.Core.Download.Clients.Transmission
 {
     public abstract class TransmissionBase : TorrentClientBase<TransmissionSettings>
     {
+        private static readonly char[] PathSeparators = { '\\', '/' };
+
         public abstract bool SupportsLabels { get; }
 
         protected readonly ITransmissionProxy _proxy;
@@ -41,6 +44,7 @@ namespace NzbDrone.Core.Download.Clients.Transmission
         {
             var configFunc = new Lazy<TransmissionConfig>(() => _proxy.GetConfig(Settings));
             var torrents = _proxy.GetTorrents(null, Settings);
+            var downloadDirectory = GetDownloadDirectory();
 
             var items = new List<DownloadClientItem>();
 
@@ -48,30 +52,26 @@ namespace NzbDrone.Core.Download.Clients.Transmission
             {
                 var outputPath = new OsPath(torrent.DownloadDir);
 
-                if (Settings.MovieCategory.IsNotNullOrWhiteSpace() && SupportsLabels && torrent.Labels is { Count: > 0 })
+                if (Settings.MovieCategory.IsNotNullOrWhiteSpace() && SupportsLabels)
                 {
-                    if (!torrent.Labels.Contains(Settings.MovieCategory, StringComparer.InvariantCultureIgnoreCase))
+                    // For people who are moving from Transmission 3 -> 4, torrents predating
+                    // labels are still matched by their category subfolder.
+                    if (torrent.Labels is { Count: > 0 })
+                    {
+                        if (!torrent.Labels.Contains(Settings.MovieCategory, StringComparer.InvariantCultureIgnoreCase))
+                        {
+                            continue;
+                        }
+                    }
+                    else if (!outputPath.FullPath.Split(PathSeparators).Contains(Settings.MovieCategory))
                     {
                         continue;
                     }
                 }
-                else
+
+                if (downloadDirectory.IsNotNullOrWhiteSpace() && !new OsPath(downloadDirectory).Contains(outputPath))
                 {
-                    if (Settings.MovieDirectory.IsNotNullOrWhiteSpace())
-                    {
-                        if (!new OsPath(Settings.MovieDirectory).Contains(outputPath))
-                        {
-                            continue;
-                        }
-                    }
-                    else if (Settings.MovieCategory.IsNotNullOrWhiteSpace())
-                    {
-                        var directories = outputPath.FullPath.Split('\\', '/');
-                        if (!directories.Contains(Settings.MovieCategory))
-                        {
-                            continue;
-                        }
-                    }
+                    continue;
                 }
 
                 outputPath = _remotePathMappingService.RemapRemoteToLocal(Settings.Host, outputPath);
@@ -96,13 +96,17 @@ namespace NzbDrone.Core.Download.Clients.Transmission
                         // TimeSpan.FromSeconds accepts double, but TimeSpan itself has a max value
                         // Use FromSeconds if within range, otherwise try FromMilliseconds, else cap
                         // 29,219 years is well beyond any reasonable ETA for a download
-                        if (torrent.Eta <= (long)TimeSpan.MaxValue.TotalSeconds)
+                        // Transmission reports ETA in seconds, but some builds return milliseconds when the value
+                        // grows very large. Use a heuristic to treat huge values as milliseconds.
+                        if (torrent.Eta >= 1000L * int.MaxValue)
+                        {
+                            item.RemainingTime = torrent.Eta <= (long)TimeSpan.MaxValue.TotalMilliseconds
+                                ? TimeSpan.FromMilliseconds(torrent.Eta)
+                                : TimeSpan.MaxValue;
+                        }
+                        else if (torrent.Eta < (long)Math.Floor(TimeSpan.MaxValue.TotalSeconds))
                         {
                             item.RemainingTime = TimeSpan.FromSeconds(torrent.Eta);
-                        }
-                        else if (torrent.Eta <= (long)TimeSpan.MaxValue.TotalMilliseconds)
-                        {
-                            item.RemainingTime = TimeSpan.FromMilliseconds(torrent.Eta);
                         }
                         else
                         {
@@ -157,7 +161,7 @@ namespace NzbDrone.Core.Download.Clients.Transmission
             return items;
         }
 
-        protected bool HasReachedSeedLimit(TransmissionTorrent torrent, double? ratio, Lazy<TransmissionConfig> config)
+        protected static bool HasReachedSeedLimit(TransmissionTorrent torrent, double? ratio, Lazy<TransmissionConfig> config)
         {
             var isStopped = torrent.Status == TransmissionTorrentStatus.Stopped;
             var isSeeding = torrent.Status == TransmissionTorrentStatus.Seeding;
@@ -204,26 +208,11 @@ namespace NzbDrone.Core.Download.Clients.Transmission
 
         public override DownloadClientInfo GetStatus()
         {
-            string destDir;
-
-            if (Settings.MovieDirectory.IsNotNullOrWhiteSpace())
-            {
-                destDir = Settings.MovieDirectory;
-            }
-            else
-            {
-                var config = _proxy.GetConfig(Settings);
-                destDir = config.DownloadDir;
-
-                if (Settings.MovieCategory.IsNotNullOrWhiteSpace())
-                {
-                    destDir = $"{destDir}/{Settings.MovieCategory}";
-                }
-            }
+            var destDir = GetDownloadDirectory() ?? _proxy.GetConfig(Settings).DownloadDir;
 
             return new DownloadClientInfo
             {
-                IsLocalhost = Settings.Host == "127.0.0.1" || Settings.Host == "localhost",
+                IsLocalhost = Settings.Host.IsLocalhostAddress(),
                 OutputRootFolders = new List<OsPath> { _remotePathMappingService.RemapRemoteToLocal(Settings.Host, new OsPath(destDir)) }
             };
         }
@@ -268,6 +257,11 @@ namespace NzbDrone.Core.Download.Clients.Transmission
                 return;
             }
 
+            if (!SupportsLabels && Settings.MovieCategory.IsNotNullOrWhiteSpace() && Settings.MovieDirectory.IsNotNullOrWhiteSpace())
+            {
+                failures.Add(new NzbDroneValidationFailure("MovieCategory", "Cannot use Category and Directory"));
+            }
+
             failures.AddIfNotNull(TestGetTorrents());
         }
 
@@ -283,15 +277,12 @@ namespace NzbDrone.Core.Download.Clients.Transmission
                 return Settings.MovieDirectory;
             }
 
-            if (!Settings.MovieCategory.IsNotNullOrWhiteSpace())
+            if (SupportsLabels || Settings.MovieCategory.IsNullOrWhiteSpace())
             {
                 return null;
             }
 
-            var config = _proxy.GetConfig(Settings);
-            var destDir = config.DownloadDir;
-
-            return $"{destDir.TrimEnd('/')}/{Settings.MovieCategory}";
+            return $"{_proxy.GetConfig(Settings).DownloadDir.TrimEnd('/')}/{Settings.MovieCategory}";
         }
 
         protected ValidationFailure TestConnection()
@@ -313,9 +304,9 @@ namespace NzbDrone.Core.Download.Clients.Transmission
                 _logger.Error(ex, ex.Message);
 
                 return new NzbDroneValidationFailure("Host", _localizationService.GetLocalizedString("DownloadClientValidationUnableToConnect", new Dictionary<string, object> { { "clientName", Name } }))
-                       {
-                           DetailedDescription = ex.Message
-                       };
+                {
+                    DetailedDescription = ex.Message
+                };
             }
             catch (Exception ex)
             {
@@ -346,7 +337,7 @@ namespace NzbDrone.Core.Download.Clients.Transmission
         {
             var rawVersion = _proxy.GetClientVersion(Settings);
 
-            var versionResult = Regex.Match(rawVersion, @"(?<!\(|(\d|\.)+)(\d|\.)+(?!\)|(\d|\.)+)").Value;
+            var versionResult = Regex.Match(rawVersion, @"(?<!\(|(\d|\.)+)(\d|\.)+(?!\)|(\d|\.)+)", RegexOptions.None, RegexDefaults.Timeout).Value;
             var clientVersion = Version.Parse(versionResult);
 
             return clientVersion >= new Version(major, minor);

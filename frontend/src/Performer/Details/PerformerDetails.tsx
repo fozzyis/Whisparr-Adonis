@@ -1,9 +1,11 @@
-import _ from 'lodash';
-import React, { useState } from 'react';
-import { useSelector } from 'react-redux';
+import find from 'lodash/find';
+import React, { useCallback, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import AppState from 'App/State/AppState';
+import Flag from 'react-world-flags';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
 import Alert from 'Components/Alert';
+import DetailsPosterOptionsModal from 'Components/DetailsPosterOptionsModal';
+import DetailsPosters from 'Components/DetailsPosters';
 import FieldSet from 'Components/FieldSet';
 import Icon from 'Components/Icon';
 import Label from 'Components/Label';
@@ -15,44 +17,51 @@ import PageToolbar from 'Components/Page/Toolbar/PageToolbar';
 import PageToolbarButton from 'Components/Page/Toolbar/PageToolbarButton';
 import PageToolbarSection from 'Components/Page/Toolbar/PageToolbarSection';
 import PageToolbarSeparator from 'Components/Page/Toolbar/PageToolbarSeparator';
+import { PosterOptionChange } from 'Components/PosterOptionsForm';
 import Tooltip from 'Components/Tooltip/Tooltip';
+import { useMovieMonitorAvailability } from 'Helpers/Hooks/useMovieMonitorAvailability';
 import { icons, kinds, sizes, tooltipPositions } from 'Helpers/Props';
-import {
-  ASCENDING,
-  DESCENDING,
-  SortDirection,
-} from 'Helpers/Props/sortDirections';
 import MovieHeadshot from 'Movie/MovieHeadshot';
-import DeletePerformerModalConnector from 'Performer/Delete/DeletePerformerModalConnector';
-import EditPerformerModalConnector from 'Performer/Edit/EditPerformerModalConnector';
+import OrganizePreviewModal from 'Organize/OrganizePreviewModal';
+import useOrganizeAvailability from 'Organize/useOrganizeAvailability';
+import DeletePerformerModal from 'Performer/Delete/DeletePerformerModal';
+import PerformerIndexViewMenu from 'Performer/Index/Menus/PerformerIndexViewMenu';
 import PerformerGenderIcon from 'Performer/PerformerGenderIcon';
 import { getPerformerStatusDetails } from 'Performer/PerformerStatus';
 import QualityProfileName from 'Settings/Profiles/Quality/QualityProfileName';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
+import formatDate from 'Utilities/Date/formatDate';
 import formatBytes from 'Utilities/Number/formatBytes';
+import countryCode from 'Utilities/String/countryCode';
 import firstCharToUpper from 'Utilities/String/firstCharToUpper';
 import translate from 'Utilities/String/translate';
+import EditPerformerModal from '../Edit/EditPerformerModal';
 import PerformerDetailsLinks from './PerformerDetailsLinks';
+import {
+  setPerformerDetailsPosterOption,
+  setPerformerDetailsView,
+  usePerformerDetailsOption,
+} from './performerDetailsOptionsStore';
 import PerformerDetailsYear from './PerformerDetailsYear';
 import PerformerTags from './PerformerTags';
 import {
-  useGeneralSettings,
   usePerformerDetails,
   usePerformerDetailsMovies,
-  usePerformerScenesColumns,
 } from './usePerformerDetails';
 import { usePerformerTags } from './usePerformerTags';
-import styles from './PerformerDetails.css';
+import styles from './PerformerDetails.module.css';
 
 function getFanartUrl(
   images: Array<{ coverType: string; url: string }>
 ): string | undefined {
-  return _.find(images, { coverType: 'fanart' })?.url;
+  return find(images, { coverType: 'fanart' })?.url;
 }
 
 function PerformerDetails() {
-  const { performerForeignId } = useParams<{ performerForeignId: string }>();
+  const { performerForeignId } = useParams() as { performerForeignId: string };
 
-  const generalSettings = useGeneralSettings();
+  const { shortDateFormat } = useUiSettingsValues();
+
   const {
     performer,
     isPerformerDetailsFetching,
@@ -61,7 +70,17 @@ function PerformerDetails() {
     onSearchPress,
     onMonitorTogglePress,
     onYearRefreshPress,
-  } = usePerformerDetails(performerForeignId);
+  } = usePerformerDetails(performerForeignId as string);
+
+  const {
+    isSupported: isMovieMonitorSupported,
+    isLinked: isMovieMonitorLinked,
+    unavailableMessage: movieMonitorUnavailableMessage,
+  } = useMovieMonitorAvailability(
+    'performer',
+    performer?.tmdbId,
+    performer?.tpdbId
+  );
 
   const { data: movies = [] } = usePerformerDetailsMovies(performerForeignId);
   const years = Array.from(
@@ -70,8 +89,40 @@ function PerformerDetails() {
   const currentYear = new Date().getFullYear();
 
   const [isEditMovieModalOpen, setIsEditMovieModalOpen] = useState(false);
+  const [isOrganizeModalOpen, setIsOrganizeModalOpen] = useState(false);
+  const { canRename, title: organizeTitle } = useOrganizeAvailability(movies);
+  const handleOrganizePress = useCallback(() => {
+    setIsOrganizeModalOpen(true);
+  }, []);
+  const handleOrganizeModalClose = useCallback(() => {
+    setIsOrganizeModalOpen(false);
+  }, []);
   const [isDeleteMovieModalOpen, setIsDeleteMovieModalOpen] = useState(false);
+  const [isPosterOptionsModalOpen, setIsPosterOptionsModalOpen] =
+    useState(false);
   const [allExpandedYears, setAllExpandedYears] = useState<boolean>(false);
+  const worksView = usePerformerDetailsOption('view');
+  const posterOptions = usePerformerDetailsOption('posterOptions');
+  const handleWorksViewSelect = useCallback((view: string) => {
+    setPerformerDetailsView(view);
+  }, []);
+  const handlePosterOptionsPress = useCallback(() => {
+    setIsPosterOptionsModalOpen(true);
+  }, []);
+  const handlePosterOptionsModalClose = useCallback(() => {
+    setIsPosterOptionsModalOpen(false);
+  }, []);
+  const handlePosterOptionChange = useCallback(
+    ({ name, value }: PosterOptionChange) => {
+      setPerformerDetailsPosterOption({ [name]: value });
+    },
+    []
+  );
+  const [scrollContainer, setScrollContainer] = useState<Element | null>(null);
+
+  const contentBodyRef = useCallback((element: HTMLDivElement | null) => {
+    setScrollContainer(element);
+  }, []);
 
   // Initialize expandedYears so current year is expanded by default
   const [expandedYears, setExpandedYears] = useState<Record<number, boolean>>(
@@ -112,33 +163,7 @@ function PerformerDetails() {
     setExpandedYears(newExpanded);
   }
 
-  // Table columns for studios (from Redux, matches legacy connector)
-  const { columns } = usePerformerScenesColumns();
-  // Sorting state for all studios
-  const [sortKey, setSortKey] = useState('releaseDate');
-  const [sortDirection, setSortDirection] = useState<SortDirection>(DESCENDING);
-  function handleSortPress(name: string, direction: SortDirection) {
-    if (sortKey === name) {
-      // Toggle direction if same column
-      setSortDirection((prev: SortDirection) =>
-        prev === ASCENDING ? DESCENDING : ASCENDING
-      );
-    } else {
-      setSortKey(name);
-      // Use provided direction if available, otherwise default
-      if (direction !== undefined) {
-        setSortDirection(direction);
-      } else if (name === 'releaseDate') {
-        setSortDirection(DESCENDING);
-      } else {
-        setSortDirection(ASCENDING);
-      }
-    }
-  }
-
-  // SafeForWork mode from Redux global state
-  const safeForWorkMode =
-    useSelector((state: AppState) => state.settings.safeForWorkMode) ?? false;
+  const safeForWorkMode = useSafeForWorkMode();
 
   // Always call hooks unconditionally
   const performerTags = usePerformerTags(performer?.tags ?? []);
@@ -147,21 +172,22 @@ function PerformerDetails() {
   if (!performer) {
     if (isPerformerDetailsFetching) {
       return (
-        <PageContent>
+        <PageContent title={translate('Performer')}>
           <LoadingIndicator />
         </PageContent>
       );
     }
+
     if (performerDetailsError) {
       return (
         <Alert kind={kinds.DANGER}>{translate('LoadingPerformerFailed')}</Alert>
       );
     }
+
     return null;
   }
 
   // Performer properties
-  const id = performer.id;
   const foreignId = performer.foreignId;
   const tmdbId = performer.tmdbId;
   const tpdbId = performer.tpdbId;
@@ -169,7 +195,13 @@ function PerformerDetails() {
   const rootFolderPath = performer.rootFolderPath;
   const gender = performer.gender;
   const age = performer.age;
+  const birthDate =
+    performer.birthDate === undefined
+      ? ''
+      : formatDate(performer.birthDate, shortDateFormat);
   const ethnicity = performer.ethnicity;
+  const country = performer.country;
+  const flagIconCode = country?.toLowerCase();
   const careerStart = performer.careerStart;
   const careerEnd = performer.careerEnd;
   const qualityProfileId = performer.qualityProfileId;
@@ -182,8 +214,11 @@ function PerformerDetails() {
   const totalSceneCount = performer.totalSceneCount ?? 0;
   const sceneCount = performer.sceneCount ?? 0;
   const sizeOnDisk = performer.sizeOnDisk ?? 0;
-
   // Computed variables
+  // A performer can already be monitored and later lose their link, so leave
+  // the toggle usable in that direction — otherwise there'd be no way to clear
+  // a value the server now rejects on every save.
+  const isMovieMonitorDisabled = !isMovieMonitorLinked && !moviesMonitored;
   const isSaving = false;
   const isRefreshing = false;
   const isSearching = false;
@@ -191,46 +226,43 @@ function PerformerDetails() {
   const moviesError = performerDetailsError;
   const expandIcon = allExpandedYears ? icons.COLLAPSE : icons.EXPAND;
   const statusDetails = getPerformerStatusDetails(status);
-  const startYear = Number.isFinite(careerStart) ? careerStart : '';
-  const endYear =
-    typeof careerEnd === 'number' && Number.isFinite(careerEnd) && careerEnd > 0
-      ? careerEnd
-      : '';
+  const startYear =
+    careerStart && Number.isFinite(careerStart) ? careerStart : '';
+  const endYear = careerEnd && Number.isFinite(careerEnd) ? careerEnd : '';
   const runningYears = `${startYear}-${endYear}`;
   const fanartUrl = getFanartUrl(Array.isArray(images) ? images : []);
+  const formatedAge = birthDate === '' ? age : `${birthDate} | ${age}`;
 
   const moviesByYear = years.map((year) => ({
     year,
     movies: movies.filter((m) => m.year === year),
   }));
 
-  const showMovieMonitorToggle = () => {
-    const source = generalSettings.whisparrMovieMetadataSource;
-    return (
-      (source?.toLowerCase() === 'tmdb' && tmdbId && tmdbId > 0) ||
-      (source?.toLowerCase() === 'tpdb' && tpdbId && tpdbId.length > 0)
-    );
-  };
-
   // Handlers
   function handleDeleteMovieModalClose() {
     setIsDeleteMovieModalOpen(false);
   }
+
   function handleEditMovieModalClose() {
     setIsEditMovieModalOpen(false);
   }
+
   function handleEditMoviePress() {
     setIsEditMovieModalOpen(true);
   }
+
   function handleDeleteMoviePress() {
     setIsDeleteMovieModalOpen(true);
   }
+
   function handleRefreshPress() {
     onRefreshPress();
   }
+
   function handleSearchPress() {
     onSearchPress();
   }
+
   function handleMonitorTogglePress(
     value: boolean | { monitored: boolean; moviesMonitored: boolean },
     _options: { shiftKey: boolean }
@@ -244,7 +276,7 @@ function PerformerDetails() {
 
   // Render
   return (
-    <PageContent>
+    <PageContent title={fullName}>
       <PageToolbar>
         <PageToolbarButton
           label={translate('RefreshAndScan')}
@@ -261,6 +293,13 @@ function PerformerDetails() {
           title={undefined}
           onPress={handleSearchPress}
         />
+        <PageToolbarButton
+          label={translate('PreviewRename')}
+          iconName={icons.ORGANIZE}
+          title={organizeTitle}
+          isDisabled={!canRename}
+          onPress={handleOrganizePress}
+        />
         <PageToolbarSeparator />
         <PageToolbarButton
           label={translate('Edit')}
@@ -273,14 +312,34 @@ function PerformerDetails() {
           onPress={handleDeleteMoviePress}
         />
         <PageToolbarSection alignContent="right">
-          <PageToolbarButton
-            label="Expand All"
-            iconName={expandIcon}
-            onPress={handleExpandAllPress}
+          {worksView === 'posters' ? (
+            <>
+              <PageToolbarButton
+                label={translate('Options')}
+                iconName={icons.POSTER}
+                onPress={handlePosterOptionsPress}
+              />
+              <PageToolbarSeparator />
+            </>
+          ) : null}
+          <PerformerIndexViewMenu
+            view={worksView}
+            isDisabled={false}
+            onViewSelect={handleWorksViewSelect}
           />
+          {worksView === 'table' ? (
+            <PageToolbarButton
+              label="Expand All"
+              iconName={expandIcon}
+              onPress={handleExpandAllPress}
+            />
+          ) : null}
         </PageToolbarSection>
       </PageToolbar>
-      <PageContentBody innerClassName={styles.innerContentBody}>
+      <PageContentBody
+        ref={contentBodyRef}
+        innerClassName={styles.innerContentBody}
+      >
         <div className={styles.header}>
           <div
             className={styles.backdrop}
@@ -297,75 +356,104 @@ function PerformerDetails() {
               images={images}
               size={250}
               lazy={false}
+              title={fullName}
             />
             <div className={styles.info}>
               <div className={styles.titleRow}>
                 <div className={styles.titleContainer}>
                   <div className={styles.monitorToggleButtonsContainer}>
-                    <div className={styles.toggleMonitoredContainer}>
+                    <MonitorToggleButton
+                      className={
+                        monitored
+                          ? styles.monitorToggleButton
+                          : `${styles.monitorToggleButton} ${styles.unmonitored}`
+                      }
+                      monitored={monitored}
+                      moviesMonitored={moviesMonitored}
+                      type="sceneMonitor"
+                      isSaving={isSaving}
+                      size={30}
+                      onPress={handleMonitorTogglePress}
+                    />
+
+                    {isMovieMonitorSupported ? (
                       <MonitorToggleButton
                         className={
-                          monitored
+                          moviesMonitored
                             ? styles.monitorToggleButton
                             : `${styles.monitorToggleButton} ${styles.unmonitored}`
                         }
                         monitored={monitored}
                         moviesMonitored={moviesMonitored}
-                        type="sceneMonitor"
+                        type="movieMonitor"
                         isSaving={isSaving}
+                        isDisabled={isMovieMonitorDisabled}
+                        tooltip={
+                          isMovieMonitorDisabled
+                            ? movieMonitorUnavailableMessage
+                            : undefined
+                        }
                         size={30}
                         onPress={handleMonitorTogglePress}
                       />
-                    </div>
-
-                    <div className={styles.toggleMonitoredContainer}>
-                      {showMovieMonitorToggle() ? (
-                        <MonitorToggleButton
-                          className={
-                            moviesMonitored
-                              ? styles.monitorToggleButton
-                              : `${styles.monitorToggleButton} ${styles.unmonitored}`
-                          }
-                          monitored={monitored}
-                          moviesMonitored={moviesMonitored}
-                          type="movieMonitor"
-                          isSaving={isSaving}
-                          size={30}
-                          onPress={handleMonitorTogglePress}
-                        />
-                      ) : null}
-                    </div>
+                    ) : null}
                   </div>
                   <div className={styles.title}>
                     <span className={styles.performerName}>{fullName}</span>
-                    <PerformerGenderIcon
-                      className={styles.gender}
-                      gender={gender}
-                      size={40}
-                    />
                   </div>
+                  <PerformerGenderIcon
+                    className={styles.gender}
+                    gender={gender}
+                    size={34}
+                  />
+                  {!!country && (
+                    <Flag
+                      className={styles.country}
+                      code={flagIconCode}
+                      height={38}
+                      title={countryCode(country)}
+                    />
+                  )}
                 </div>
               </div>
-              <div className={styles.details}>
+              <div className={styles.metadata}>
                 <div>
-                  {!!ethnicity && (
-                    <span className={styles.ethnicity}>
-                      {firstCharToUpper(ethnicity)}
-                    </span>
-                  )}
-
                   {!!runningYears && (
-                    <span className={styles.years}>{runningYears}</span>
+                    <Label
+                      className={styles.metadataLabel}
+                      title={translate('Career')}
+                      size={sizes.LARGE}
+                    >
+                      <Icon name={icons.CALENDAR} size={17} />
+                      <span className={styles.years}>{runningYears}</span>
+                    </Label>
                   )}
-
-                  {!!age && (
-                    <span className={styles.age}>
-                      {age} {` ${translate('YearsOld')}`}
-                    </span>
+                  {!!formatedAge && (
+                    <Label
+                      className={styles.metadataLabel}
+                      title={translate('DateOfBirth')}
+                      size={sizes.LARGE}
+                    >
+                      <Icon name={icons.CAKE} size={17} />
+                      <span className={styles.birthDate}>{formatedAge}</span>
+                    </Label>
+                  )}
+                  {!!ethnicity && (
+                    <Label
+                      className={styles.metadataLabel}
+                      title={translate('Ethnicity')}
+                      size={sizes.LARGE}
+                    >
+                      <Icon name={icons.GLOBE} size={17} />
+                      <span className={styles.ethnicity}>
+                        {firstCharToUpper(ethnicity)}
+                      </span>
+                    </Label>
                   )}
                 </div>
               </div>
-              <div>
+
+              <div className={styles.details}>
                 {!!rootFolderPath && (
                   <Label
                     className={styles.detailsLabel}
@@ -453,6 +541,23 @@ function PerformerDetails() {
                   </Label>
                 ) : null}
 
+                {performer.visibility === 'hidden' ? (
+                  <Tooltip
+                    anchor={
+                      <Label className={styles.detailsLabel} size={sizes.LARGE}>
+                        <Icon name={icons.HIDDEN} size={17} />
+
+                        <span className={styles.visibility}>
+                          {translate('Hidden')}
+                        </span>
+                      </Label>
+                    }
+                    tooltip={translate('HiddenPerformerTooltip')}
+                    kind={kinds.INVERSE}
+                    position={tooltipPositions.BOTTOM}
+                  />
+                ) : null}
+
                 {performerTags.length ? (
                   <Tooltip
                     anchor={
@@ -469,6 +574,7 @@ function PerformerDetails() {
                 ) : null}
 
                 <Tooltip
+                  accessibleLabel={translate('Links')}
                   anchor={
                     <Label className={styles.detailsLabel} size={sizes.LARGE}>
                       <div>
@@ -479,6 +585,7 @@ function PerformerDetails() {
                       </div>
                     </Label>
                   }
+                  contentRole="dialog"
                   tooltip={
                     <PerformerDetailsLinks
                       tpdbId={tpdbId}
@@ -494,6 +601,10 @@ function PerformerDetails() {
           </div>
         </div>
         <div className={styles.contentContainer}>
+          {movieMonitorUnavailableMessage ? (
+            <Alert kind={kinds.WARNING}>{movieMonitorUnavailableMessage}</Alert>
+          ) : null}
+
           {!isFetching && moviesError ? (
             <Alert kind={kinds.DANGER}>
               {translate('LoadingMoviesFailed')}
@@ -502,35 +613,49 @@ function PerformerDetails() {
           {/* Studios section (delayed render for each studio) */}
           {movies.length > 0 && (
             <FieldSet legend={translate('Works')}>
-              {moviesByYear.map(({ year, movies: yearMovies }) => (
-                <PerformerDetailsYear
-                  key={year}
-                  year={year}
-                  performerId={id}
-                  columns={columns}
-                  movies={yearMovies}
-                  sortKey={sortKey}
-                  sortDirection={sortDirection}
-                  isExpanded={!!expandedYears[year]}
-                  isSmallScreen={false} // or use your actual logic for small screen
-                  safeForWorkMode={safeForWorkMode}
-                  onSortPress={handleSortPress}
-                  onExpandPress={handleExpandYearPress}
-                  onYearRefreshPress={onYearRefreshPress}
+              {worksView === 'table' ? (
+                moviesByYear.map(({ year, movies: yearMovies }) => (
+                  <PerformerDetailsYear
+                    key={year}
+                    year={year}
+                    movies={yearMovies}
+                    isExpanded={!!expandedYears[year]}
+                    onExpandPress={handleExpandYearPress}
+                    onYearRefreshPress={onYearRefreshPress}
+                  />
+                ))
+              ) : (
+                <DetailsPosters
+                  items={movies}
+                  posterOptions={posterOptions}
+                  scrollContainer={scrollContainer}
+                  sortKey="studio"
                 />
-              ))}
+              )}
             </FieldSet>
           )}
         </div>
-        <DeletePerformerModalConnector
+        <DetailsPosterOptionsModal
+          isOpen={isPosterOptionsModalOpen}
+          posterOptions={posterOptions}
+          onModalClose={handlePosterOptionsModalClose}
+          onPosterOptionChange={handlePosterOptionChange}
+        />
+        <DeletePerformerModal
           isOpen={isDeleteMovieModalOpen}
-          performerId={id}
+          performer={performer}
           onModalClose={handleDeleteMovieModalClose}
         />
-        <EditPerformerModalConnector
+        <EditPerformerModal
           isOpen={isEditMovieModalOpen}
-          performerId={id}
+          performer={performer}
           onModalClose={handleEditMovieModalClose}
+        />
+        <OrganizePreviewModal
+          isOpen={isOrganizeModalOpen}
+          performerForeignId={foreignId}
+          items={movies}
+          onModalClose={handleOrganizeModalClose}
         />
       </PageContentBody>
     </PageContent>

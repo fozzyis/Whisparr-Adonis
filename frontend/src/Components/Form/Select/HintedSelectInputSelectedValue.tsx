@@ -3,7 +3,7 @@ import Label from 'Components/Label';
 import ArrayElement from 'typings/Helpers/ArrayElement';
 import { EnhancedSelectInputValue } from './EnhancedSelectInput';
 import EnhancedSelectInputSelectedValue from './EnhancedSelectInputSelectedValue';
-import styles from './HintedSelectInputSelectedValue.css';
+import styles from './HintedSelectInputSelectedValue.module.css';
 
 interface HintedSelectInputSelectedValueProps<V, T> {
   selectedValue: V;
@@ -15,7 +15,7 @@ interface HintedSelectInputSelectedValueProps<V, T> {
 
 function HintedSelectInputSelectedValue<
   V extends number | string,
-  T extends EnhancedSelectInputValue<V>
+  T extends EnhancedSelectInputValue<V>,
 >(props: HintedSelectInputSelectedValueProps<V, T>) {
   const {
     selectedValue,

@@ -1,14 +1,16 @@
 import React, { SyntheticEvent, useCallback, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
 import { useSelect } from 'App/SelectContext';
-import AppState from 'App/State/AppState';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import Label from 'Components/Label';
 import IconButton from 'Components/Link/IconButton';
 import Link from 'Components/Link/Link';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
 import MovieTagList from 'Components/MovieTagList';
+import { CommonPosterOptions } from 'Components/PosterOptionsForm';
 import TmdbRating from 'Components/TmdbRating';
 import Popover from 'Components/Tooltip/Popover';
 import { icons } from 'Helpers/Props';
@@ -17,52 +19,73 @@ import MovieDetailsLinks from 'Movie/Details/MovieDetailsLinks';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
 import MovieIndexProgressBar from 'Movie/Index/ProgressBar/MovieIndexProgressBar';
 import MovieIndexPosterSelect from 'Movie/Index/Select/MovieIndexPosterSelect';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import MoviePoster from 'Movie/MoviePoster';
-import { executeCommand } from 'Store/Actions/commandActions';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import formatDate from 'Utilities/Date/formatDate';
 import getRelativeDate from 'Utilities/Date/getRelativeDate';
 import translate from 'Utilities/String/translate';
-import createMovieIndexItemSelector from '../createMovieIndexItemSelector';
+import { useMovieIndexOption } from '../movieIndexOptionsStore';
 import MovieIndexPosterInfo from './MovieIndexPosterInfo';
-import selectPosterOptions from './selectPosterOptions';
-import styles from './MovieIndexPoster.css';
+import styles from './MovieIndexPoster.module.css';
 
 interface MovieIndexPosterProps {
-  movieId: number;
+  movie: Movie;
   sortKey: string;
   isSelectMode: boolean;
   posterWidth: number;
   posterHeight: number;
+  posterOptions?: CommonPosterOptions;
 }
 
-function MovieIndexPoster(props: MovieIndexPosterProps) {
-  const { movieId, sortKey, isSelectMode, posterWidth, posterHeight } = props;
+function MovieIndexPoster(props: Readonly<MovieIndexPosterProps>) {
+  const {
+    movie,
+    sortKey,
+    isSelectMode,
+    posterWidth,
+    posterHeight,
+    posterOptions,
+  } = props;
+  const movieId = movie.id;
 
-  const { movie, qualityProfile, isRefreshingMovie, isSearchingMovie } =
-    useSelector(createMovieIndexItemSelector(props.movieId));
+  const qualityProfile = useQualityProfile(movie.qualityProfileId);
 
-  const safeForWorkMode = useSelector(
-    (state: AppState) => state.settings.safeForWorkMode
+  const executingCommands = useExecutingCommands();
+
+  const isRefreshingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === movieId
   );
 
+  const isSearchingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === movieId
+  );
+
+  const safeForWorkMode = useSafeForWorkMode();
+
+  const indexPosterOptions = useMovieIndexOption('posterOptions');
   const {
     detailedProgressBar,
     showTitle,
     showMonitored,
     showQualityProfile,
     showReleaseDate,
-    showTmdbRating,
-    showTags,
     showSearchAction,
-  } = useSelector(selectPosterOptions);
+  } = posterOptions ?? indexPosterOptions;
+  const showTmdbRating = posterOptions
+    ? false
+    : indexPosterOptions.showTmdbRating;
+  const showTags = posterOptions ? false : indexPosterOptions.showTags;
 
   const { showRelativeDates, shortDateFormat, longDateFormat, timeFormat } =
-    useSelector(createUISettingsSelector());
+    useUiSettingsValues();
 
   const {
     title,
+    titleSlug,
     monitored,
     status,
     images,
@@ -86,28 +109,24 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
 
   const { sizeOnDisk = 0 } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [hasPosterError, setHasPosterError] = useState(false);
   const [isEditMovieModalOpen, setIsEditMovieModalOpen] = useState(false);
   const [isDeleteMovieModalOpen, setIsDeleteMovieModalOpen] = useState(false);
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onPosterLoadError = useCallback(() => {
     setHasPosterError(true);
@@ -139,7 +158,7 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
   const onSelectPress = useCallback(
     (event: SyntheticEvent<HTMLElement, MouseEvent>) => {
       if (event.nativeEvent.ctrlKey || event.nativeEvent.metaKey) {
-        window.open(`/movie/${foreignId}`, '_blank');
+        window.open(`${window.Whisparr.urlBase}/movie/${titleSlug}`, '_blank');
         return;
       }
 
@@ -152,10 +171,10 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
         shiftKey,
       });
     },
-    [movieId, selectState.selectedState, selectDispatch, foreignId]
+    [movieId, selectState.selectedState, selectDispatch, titleSlug]
   );
 
-  const link = `/movie/${foreignId}`;
+  const link = `/movie/${titleSlug}`;
 
   const linkProps = isSelectMode ? { onPress: onSelectPress } : { to: link };
 
@@ -174,6 +193,7 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
             name={icons.REFRESH}
             title={translate('RefreshMovie')}
             isSpinning={isRefreshingMovie}
+            tabIndex={-1}
             onPress={onRefreshPress}
           />
 
@@ -183,6 +203,7 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
               name={icons.SEARCH}
               title={translate('SearchForMovie')}
               isSpinning={isSearchingMovie}
+              tabIndex={-1}
               onPress={onSearchPress}
             />
           ) : null}
@@ -190,6 +211,7 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
           <IconButton
             name={icons.EDIT}
             title={translate('EditMovie')}
+            tabIndex={-1}
             onPress={onEditMoviePress}
           />
 
@@ -221,6 +243,7 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
             size={250}
             lazy={true}
             overflow={true}
+            title={title}
             onError={onPosterLoadError}
             onLoad={onPosterLoad}
           />
@@ -318,14 +341,14 @@ function MovieIndexPoster(props: MovieIndexPosterProps) {
 
       <EditMovieModal
         isOpen={isEditMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onEditMovieModalClose}
         onDeleteMoviePress={onDeleteMoviePress}
       />
 
       <DeleteMovieModal
         isOpen={isDeleteMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onDeleteMovieModalClose}
       />
     </div>

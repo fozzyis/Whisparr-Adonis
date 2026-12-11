@@ -1,26 +1,31 @@
 import { throttle } from 'lodash';
 import React, { RefObject, useEffect, useMemo, useRef, useState } from 'react';
-import { useSelector } from 'react-redux';
 import { FixedSizeGrid as Grid, GridChildComponentProps } from 'react-window';
-import { createSelector } from 'reselect';
-import AppState from 'App/State/AppState';
 import useMeasure from 'Helpers/Hooks/useMeasure';
 import { SortDirection } from 'Helpers/Props/sortDirections';
 import StudioIndexPoster from 'Studio/Index/Posters/StudioIndexPoster';
+import { useStudioIndexOption } from 'Studio/Index/studioIndexOptionsStore';
 import Studio from 'Studio/Studio';
 import dimensions from 'Styles/Variables/dimensions';
-import getIndexOfFirstCharacter from 'Utilities/Array/getIndexOfFirstCharacter';
 
-const bodyPadding = parseInt(dimensions.pageContentBodyPadding);
-const bodyPaddingSmallScreen = parseInt(
-  dimensions.pageContentBodyPaddingSmallScreen
+const bodyPadding = Number.parseInt(dimensions.pageContentBodyPadding, 10);
+const bodyPaddingSmallScreen = Number.parseInt(
+  dimensions.pageContentBodyPaddingSmallScreen,
+  10
 );
-const columnPadding = parseInt(dimensions.movieIndexColumnPadding);
-const columnPaddingSmallScreen = parseInt(
-  dimensions.movieIndexColumnPaddingSmallScreen
+const columnPadding = Number.parseInt(dimensions.movieIndexColumnPadding, 10);
+const columnPaddingSmallScreen = Number.parseInt(
+  dimensions.movieIndexColumnPaddingSmallScreen,
+  10
 );
-const progressBarHeight = parseInt(dimensions.progressBarSmallHeight);
-const detailedProgressBarHeight = parseInt(dimensions.progressBarMediumHeight);
+const progressBarHeight = Number.parseInt(
+  dimensions.progressBarSmallHeight,
+  10
+);
+const detailedProgressBarHeight = Number.parseInt(
+  dimensions.progressBarMediumHeight,
+  10
+);
 
 const ADDITIONAL_COLUMN_COUNT: Record<string, number> = {
   small: 3,
@@ -44,27 +49,17 @@ interface StudioIndexPostersProps {
   items: Studio[];
   sortKey: string;
   sortDirection?: SortDirection;
-  jumpToCharacter?: string;
-  scrollTop?: number;
-  scrollerRef: RefObject<HTMLElement>;
+  scrollerRef: RefObject<HTMLElement | null>;
   isSelectMode: boolean;
   isSmallScreen: boolean;
 }
 
-const studioIndexSelector = createSelector(
-  (state: AppState) => state.studios.posterOptions,
-  (posterOptions) => {
-    return {
-      posterOptions,
-    };
-  }
-);
 function Cell({
   columnIndex,
   rowIndex,
   style,
   data,
-}: GridChildComponentProps<CellItemData>): JSX.Element | null {
+}: GridChildComponentProps<CellItemData>): React.JSX.Element | null {
   const { layout, items, sortKey, isSelectMode } = data;
 
   const { columnCount, padding, posterWidth, posterHeight } = layout;
@@ -85,7 +80,7 @@ function Cell({
       }}
     >
       <StudioIndexPoster
-        studioId={studio.id}
+        studio={studio}
         sortKey={sortKey}
         isSelectMode={isSelectMode}
         posterWidth={posterWidth}
@@ -100,16 +95,9 @@ function getWindowScrollTopPosition() {
 }
 
 export default function StudioIndexPosters(props: StudioIndexPostersProps) {
-  const {
-    scrollerRef,
-    items,
-    sortKey,
-    jumpToCharacter,
-    isSelectMode,
-    isSmallScreen,
-  } = props;
+  const { scrollerRef, items, sortKey, isSelectMode, isSmallScreen } = props;
 
-  const { posterOptions } = useSelector(studioIndexSelector);
+  const posterOptions = useStudioIndexOption('posterOptions');
   const ref = useRef<Grid>(null);
   const [measureRef, bounds] = useMeasure();
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -222,29 +210,6 @@ export default function StudioIndexPosters(props: StudioIndexPostersProps) {
       }
     };
   }, [isSmallScreen, ref, scrollerRef]);
-
-  useEffect(() => {
-    if (jumpToCharacter) {
-      const index = getIndexOfFirstCharacter(items, jumpToCharacter);
-
-      if (index != null) {
-        const rowIndex = Math.floor(index / columnCount);
-
-        const scrollTop = rowIndex * rowHeight + padding;
-
-        ref.current?.scrollTo({ scrollLeft: 0, scrollTop });
-        scrollerRef.current?.scrollTo(0, scrollTop);
-      }
-    }
-  }, [
-    jumpToCharacter,
-    rowHeight,
-    columnCount,
-    padding,
-    items,
-    scrollerRef,
-    ref,
-  ]);
 
   return (
     <div ref={measureRef}>

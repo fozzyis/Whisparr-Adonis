@@ -1,16 +1,18 @@
 import React, { useCallback, useMemo } from 'react';
-import { Navigation, type Swiper as SwiperType } from 'swiper';
+import { type Swiper as SwiperType } from 'swiper';
+import { Navigation } from 'swiper/modules';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import dimensions from 'Styles/Variables/dimensions';
 import MovieCredit from 'typings/MovieCredit';
-import MovieCreditPosterConnector from './MovieCreditPosterConnector';
-import styles from './MovieCreditPosters.css';
+import styles from './MovieCreditPosters.module.css';
 
 import 'swiper/css';
 import 'swiper/css/navigation';
 
-const columnPadding = parseFloat(dimensions.movieIndexColumnPadding as string);
-const columnPaddingSmallScreen = parseFloat(
+const columnPadding = Number.parseFloat(
+  dimensions.movieIndexColumnPadding as string
+);
+const columnPaddingSmallScreen = Number.parseFloat(
   dimensions.movieIndexColumnPaddingSmallScreen as string
 );
 
@@ -29,12 +31,16 @@ function calculateRowHeight(posterHeight: number, isSmallScreen: boolean) {
 }
 
 interface Props {
-  items: MovieCredit[];
+  items: readonly MovieCredit[];
   itemComponent: React.ElementType;
   isSmallScreen: boolean;
 }
 
-function MovieCreditPosters({ items, itemComponent, isSmallScreen }: Props) {
+function MovieCreditPosters({
+  items,
+  itemComponent: ItemComponent,
+  isSmallScreen,
+}: Props) {
   const { posterWidth, posterHeight, rowHeight } = useMemo(() => {
     const posterWidth = 162;
     const posterHeight = 238;
@@ -56,7 +62,6 @@ function MovieCreditPosters({ items, itemComponent, isSmallScreen }: Props) {
         slidesPerGroup={isSmallScreen ? 1 : 3}
         navigation={true}
         loop={false}
-        loopFillGroupWithBlank={true}
         className="mySwiper"
         modules={[Navigation]}
         onInit={handleInit}
@@ -71,8 +76,7 @@ function MovieCreditPosters({ items, itemComponent, isSmallScreen }: Props) {
               key={slideKey}
               style={{ width: posterWidth, height: rowHeight }}
             >
-              <MovieCreditPosterConnector
-                component={itemComponent}
+              <ItemComponent
                 posterWidth={posterWidth}
                 posterHeight={posterHeight}
                 credit={credit}

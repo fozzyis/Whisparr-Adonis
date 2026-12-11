@@ -1,0 +1,12 @@
+.tableScroller {
+  position: relative;
+}
+
+.row {
+  display: flex;
+  transition: background-color 500ms;
+
+  &:hover {
+    background-color: var(--tableRowHoverBackgroundColor);
+  }
+}

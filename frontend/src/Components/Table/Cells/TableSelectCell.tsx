@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import CheckInput from 'Components/Form/CheckInput';
 import { CheckInputChanged } from 'typings/inputs';
 import { SelectStateInputProps } from 'typings/props';
+import translate from 'Utilities/String/translate';
 import TableRowCell, { TableRowCellProps } from './TableRowCell';
-import styles from './TableSelectCell.css';
+import styles from './TableSelectCell.module.css';
 
 interface TableSelectCellProps extends Omit<TableRowCellProps, 'id'> {
   className?: string;
@@ -48,6 +49,7 @@ function TableSelectCell({
       <CheckInput
         className={styles.input}
         name={id.toString()}
+        ariaLabel={translate('SelectRow')}
         value={isSelected}
         {...otherProps}
         onChange={handleChange}

@@ -129,7 +129,7 @@ dotnet_diagnostic.SX1309.severity = warning
 dotnet_diagnostic.ASP0000.severity = suggestion
 dotnet_diagnostic.CA1000.severity = suggestion
 dotnet_diagnostic.CA1001.severity = suggestion
-dotnet_diagnostic.CA1002.severity = suggestion
+dotnet_diagnostic.CA1002.severity = none # 2026-09-16 - disabling for SonarQube, not our syle and negligible benefit
 dotnet_diagnostic.CA1003.severity = suggestion
 dotnet_diagnostic.CA1008.severity = suggestion
 dotnet_diagnostic.CA1010.severity = suggestion
@@ -162,7 +162,7 @@ dotnet_diagnostic.CA1056.severity = suggestion
 dotnet_diagnostic.CA1058.severity = suggestion
 dotnet_diagnostic.CA1060.severity = suggestion
 dotnet_diagnostic.CA1061.severity = suggestion
-dotnet_diagnostic.CA1062.severity = suggestion
+dotnet_diagnostic.CA1062.severity = none # reviewed 2026-09-12, not valuable since our code isn't a library
 dotnet_diagnostic.CA1063.severity = suggestion
 dotnet_diagnostic.CA1064.severity = suggestion
 dotnet_diagnostic.CA1065.severity = suggestion
@@ -175,7 +175,7 @@ dotnet_diagnostic.CA1303.severity = suggestion
 dotnet_diagnostic.CA1304.severity = suggestion
 dotnet_diagnostic.CA1305.severity = suggestion
 dotnet_diagnostic.CA1307.severity = suggestion
-dotnet_diagnostic.CA1308.severity = suggestion
+dotnet_diagnostic.CA1308.severity = none # diable, we prefer ToLOwerInvariant for most things like cleanTitle
 dotnet_diagnostic.CA1309.severity = suggestion
 dotnet_diagnostic.CA1310.severity = suggestion
 dotnet_diagnostic.CA1401.severity = suggestion
@@ -230,7 +230,7 @@ dotnet_diagnostic.CA2216.severity = suggestion
 dotnet_diagnostic.CA2219.severity = suggestion
 dotnet_diagnostic.CA2225.severity = suggestion
 dotnet_diagnostic.CA2226.severity = suggestion
-dotnet_diagnostic.CA2227.severity = suggestion
+dotnet_diagnostic.CA2227.severity = none # 2026-09-28 - models are assigned wholesale and need setters for Dapper/JSON
 dotnet_diagnostic.CA2229.severity = suggestion
 dotnet_diagnostic.CA2231.severity = suggestion
 dotnet_diagnostic.CA2234.severity = suggestion
@@ -271,8 +271,12 @@ dotnet_diagnostic.CA5385.severity = suggestion
 dotnet_diagnostic.CA5392.severity = suggestion
 dotnet_diagnostic.CA5394.severity = suggestion
 dotnet_diagnostic.CA5397.severity = suggestion
-
+dotnet_diagnostic.IDE0028.severity = none # 2026-09-12 - Suppress from SonarQube, our style convention overrules.
 dotnet_diagnostic.SYSLIB0006.severity = none
+
+[src/*.Test/**.cs]
+dotnet_diagnostic.CA1707.severity = none  # exempt tests from "Remove the underscores from member name" for SonarQube
+dotnet_diagnostic.CA2007.severity = none # exempt tests from "Consider calling ConfigureAwait on the awaited task" for SonarQube
 
 [*.{js,html,hbs,less,css,ts,tsx}]
 charset = utf-8

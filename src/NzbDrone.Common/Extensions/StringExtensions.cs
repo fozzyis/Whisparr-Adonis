@@ -6,12 +6,20 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
+using Diacritical;
+using NzbDrone.Common.Globalization;
 
 namespace NzbDrone.Common.Extensions
 {
     public static class StringExtensions
     {
-        private static readonly Regex CamelCaseRegex = new Regex("(?<!^)[A-Z]", RegexOptions.Compiled);
+        private static readonly Regex CamelCaseRegex = new Regex("(?<!^)[A-Z]", RegexOptions.Compiled, RegexDefaults.Timeout);
+        private static readonly Regex CollapseSpace = new Regex(@"\s+", RegexOptions.Compiled, RegexDefaults.Timeout);
+
+        static StringExtensions()
+        {
+            DiacriticMap.AddProviders(new AdditionalDiacriticsProvider());
+        }
 
         public static string NullSafe(this string target)
         {
@@ -53,8 +61,6 @@ namespace NzbDrone.Common.Extensions
             return string.Format(format, formattingArgs);
         }
 
-        private static readonly Regex CollapseSpace = new Regex(@"\s+", RegexOptions.Compiled);
-
         public static string Replace(this string text, int index, int length, string replacement)
         {
             text = text.Remove(index, length);
@@ -62,6 +68,11 @@ namespace NzbDrone.Common.Extensions
             return text;
         }
 
+        // Decomposes to NFD and drops the combining marks, which reaches only the
+        // letters that decompose. `SlugParserFixture` asserts that the ones that
+        // do not -- ß, œ, ø -- fall out of a slug entirely, so this stays behind
+        // `ToUrlSlug`; everything that has to match a release title wants
+        // `RemoveDiacritics` instead.
         public static string RemoveAccent(this string text)
         {
             var normalizedString = text.Normalize(NormalizationForm.FormD);
@@ -77,6 +88,14 @@ namespace NzbDrone.Common.Extensions
             }
 
             return stringBuilder.ToString().Normalize(NormalizationForm.FormC);
+        }
+
+        // Transliterates rather than decomposes, so ø, ł, æ, ß and đ -- none of
+        // which are a base letter plus a mark -- reach the ASCII spelling a
+        // release actually uses.
+        public static string RemoveDiacritics(this string text)
+        {
+            return Diacritical.StringExtensions.RemoveDiacritics(text);
         }
 
         public static string TrimEnd(this string text, string postfix)
@@ -97,6 +116,34 @@ namespace NzbDrone.Common.Extensions
         public static string CleanSpaces(this string text)
         {
             return CollapseSpace.Replace(text, " ").Trim();
+        }
+
+        /// <summary>
+        /// Strips control characters - carriage returns and line feeds among them - so a
+        /// value that came from a request, a release name or a filename cannot forge extra
+        /// lines when written to the log, or repaint one with an escape sequence.
+        /// </summary>
+        public static string ForLog(this string text)
+        {
+            if (text == null)
+            {
+                return null;
+            }
+
+            var cleaned = new StringBuilder(text.Length);
+
+            foreach (var c in text.Where(c => !char.IsControl(c)))
+            {
+                cleaned.Append(c);
+            }
+
+            // The loop has already dropped CR and LF. The explicit Replace pair is
+            // redundant to a reader but not to CodeQL: cs/log-forging recognises
+            // String.Replace as a sanitiser and does not model the loop, so this is
+            // what marks the value clean. Every caller returns through this one path -
+            // an early "return text" for the common case would hand the query an
+            // unsanitised route from the argument straight to the result.
+            return cleaned.ToString().Replace("\r", string.Empty).Replace("\n", string.Empty);
         }
 
         public static bool IsNullOrWhiteSpace(this string text)
@@ -122,11 +169,6 @@ namespace NzbDrone.Common.Extensions
         public static bool EqualsIgnoreCase(this string text, string equals)
         {
             return text.Equals(equals, StringComparison.InvariantCultureIgnoreCase);
-        }
-
-        public static bool ContainsIgnoreCase(this string text, string contains)
-        {
-            return text.IndexOf(contains, StringComparison.InvariantCultureIgnoreCase) > -1;
         }
 
         public static string WrapInQuotes(this string text)
@@ -167,6 +209,11 @@ namespace NzbDrone.Common.Extensions
         public static string SplitCamelCase(this string input)
         {
             return CamelCaseRegex.Replace(input, match => " " + match.Value);
+        }
+
+        public static bool ContainsIgnoreCase(this string text, string contains)
+        {
+            return text.IndexOf(contains, StringComparison.InvariantCultureIgnoreCase) > -1;
         }
 
         public static bool ContainsIgnoreCase(this IEnumerable<string> source, string value)
@@ -215,9 +262,41 @@ namespace NzbDrone.Common.Extensions
             return parsedAddress.AddressFamily == AddressFamily.InterNetwork || parsedAddress.AddressFamily == AddressFamily.InterNetworkV6;
         }
 
+        public static bool IsLocalhostAddress(this string input)
+        {
+            if (input.IsNullOrWhiteSpace())
+            {
+                return false;
+            }
+
+            var host = input.FromUrlHost();
+
+            if (host.Equals("localhost", StringComparison.InvariantCultureIgnoreCase))
+            {
+                return true;
+            }
+
+            return IPAddress.TryParse(host, out var parsedAddress) && IPAddress.IsLoopback(parsedAddress);
+        }
+
         public static string ToUrlHost(this string input)
         {
-            return input.Contains(':') ? $"[{input}]" : input;
+            if (input.IsNullOrWhiteSpace() || !input.Contains(':', StringComparison.Ordinal) || IsBracketed(input))
+            {
+                return input;
+            }
+
+            return $"[{input}]";
+        }
+
+        public static string FromUrlHost(this string input)
+        {
+            if (input.IsNullOrWhiteSpace() || !IsBracketed(input))
+            {
+                return input;
+            }
+
+            return input[1..^1];
         }
 
         public static string Reverse(this string text)
@@ -227,6 +306,11 @@ namespace NzbDrone.Common.Extensions
             Array.Reverse(array);
 
             return new string(array);
+        }
+
+        private static bool IsBracketed(string input)
+        {
+            return input.StartsWith('[') && input.EndsWith(']');
         }
     }
 }

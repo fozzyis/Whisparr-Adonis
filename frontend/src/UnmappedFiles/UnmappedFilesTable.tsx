@@ -7,11 +7,14 @@ import PageContentBody from 'Components/Page/PageContentBody';
 import PageToolbar from 'Components/Page/Toolbar/PageToolbar';
 import PageToolbarButton from 'Components/Page/Toolbar/PageToolbarButton';
 import PageToolbarSection from 'Components/Page/Toolbar/PageToolbarSection';
+import Column from 'Components/Table/Column';
 import TableOptionsModalWrapper from 'Components/Table/TableOptions/TableOptionsModalWrapper';
 import VirtualTable from 'Components/Table/VirtualTable';
 import VirtualTableRow from 'Components/Table/VirtualTableRow';
 import { align, icons } from 'Helpers/Props';
+import { SortDirection } from 'Helpers/Props/sortDirections';
 import MediaInfo from 'typings/MediaInfo';
+import { TableOptionsChangePayload } from 'typings/Table';
 import hasDifferentItemsOrOrder from 'Utilities/Object/hasDifferentItemsOrOrder';
 import translate from 'Utilities/String/translate';
 import getSelectedIds from 'Utilities/Table/getSelectedIds';
@@ -19,9 +22,9 @@ import selectAll from 'Utilities/Table/selectAll';
 import toggleSelected from 'Utilities/Table/toggleSelected';
 import UnmappedFilesTableHeader from './UnmappedFilesTableHeader';
 import UnmappedFilesTableRow from './UnmappedFilesTableRow';
-import styles from './UnmappedFilesTable.css';
+import styles from './UnmappedFilesTable.module.css';
 
-interface UnmappedFile extends ModelBase {
+export interface UnmappedFile extends ModelBase {
   originalFilePath: string;
   size: number;
   quality?: { quality?: { name?: string } } | { name?: string } | string;
@@ -36,9 +39,12 @@ export interface UnmappedFilesTableProps {
   isDeleting: boolean;
   deleteError?: object;
   error?: object;
-  items: UnmappedFile[];
-  columns: Array<{ name: string; isVisible: boolean }>;
-  onTableOptionChange: (payload: unknown) => void;
+  items: readonly UnmappedFile[];
+  columns: Column[];
+  sortKey: string;
+  sortDirection: SortDirection;
+  onSortPress: (sortKey: string) => void;
+  onTableOptionChange: (payload: TableOptionsChangePayload) => void;
   fetchUnmappedFiles: () => void;
   deleteUnmappedFile: (id: number) => void;
   deleteUnmappedFiles: (ids: number[]) => void;
@@ -51,10 +57,8 @@ export interface UnmappedFilesTableProps {
 interface UnmappedFilesTableState {
   allSelected: boolean;
   allUnselected: boolean;
-  lastToggled: number | null;
-  selectedState: Record<number, boolean>;
-  sortKey: string | null;
-  sortDirection: 'asc' | 'desc';
+  lastToggled: number | string | null;
+  selectedState: Record<number | string, boolean>;
 }
 
 class UnmappedFilesTable extends Component<
@@ -69,8 +73,6 @@ class UnmappedFilesTable extends Component<
       allUnselected: false,
       lastToggled: null,
       selectedState: {},
-      sortKey: null,
-      sortDirection: 'asc',
     };
   }
 
@@ -80,16 +82,21 @@ class UnmappedFilesTable extends Component<
 
   componentDidUpdate(prevProps: UnmappedFilesTableProps) {
     const { items, isDeleting, deleteError, isScanningFolders } = this.props;
+
     if (hasDifferentItemsOrOrder(prevProps.items, items)) {
       this.setSelectedState();
     }
+
     const hasFinishedDeleting =
       prevProps.isDeleting && !isDeleting && !deleteError;
+
     if (hasFinishedDeleting) {
       this.onSelectAllChange({ value: false });
     }
+
     const hasFinishedScanning =
       prevProps.isScanningFolders && !isScanningFolders;
+
     if (
       hasFinishedScanning &&
       typeof this.props.fetchUnmappedFiles === 'function'
@@ -98,29 +105,21 @@ class UnmappedFilesTable extends Component<
     }
   }
 
-  scrollerRef: RefObject<HTMLDivElement>;
-
-  onSortColumnPress = (column: string) => {
-    this.setState((prevState) => {
-      const isSame = prevState.sortKey === column;
-      const direction =
-        isSame && prevState.sortDirection === 'asc' ? 'desc' : 'asc';
-      return {
-        sortKey: column,
-        sortDirection: direction,
-      };
-    });
-  };
+  scrollerRef: RefObject<HTMLDivElement | null>;
 
   getSortedItems() {
-    const { items } = this.props;
-    const { sortKey, sortDirection } = this.state;
+    const { items, sortKey, sortDirection } = this.props;
+
+    // Copy in both branches: query data is readonly, and the caller passes the
+    // result to VirtualTable, which takes a mutable array.
     if (!sortKey) {
-      return items;
+      return [...items];
     }
+
     return [...items].sort((a, b) => {
       let valA: string | number = '';
       let valB: string | number = '';
+
       if (sortKey === 'quality') {
         const getQualityName = (
           q:
@@ -130,6 +129,7 @@ class UnmappedFilesTable extends Component<
             | undefined
         ): string => {
           if (typeof q === 'string') return q.toLowerCase();
+
           if (q && typeof q === 'object') {
             if (
               'quality' in q &&
@@ -138,6 +138,7 @@ class UnmappedFilesTable extends Component<
             ) {
               return q.quality.name.toLowerCase();
             }
+
             if (
               'name' in q &&
               typeof (q as { name?: string }).name === 'string'
@@ -145,8 +146,10 @@ class UnmappedFilesTable extends Component<
               return ((q as { name?: string }).name as string).toLowerCase();
             }
           }
+
           return '';
         };
+
         valA = getQualityName(a.quality);
         valB = getQualityName(b.quality);
       } else if (sortKey === 'path') {
@@ -165,21 +168,24 @@ class UnmappedFilesTable extends Component<
         valA =
           typeof a[sortKey] === 'number'
             ? (a[sortKey] as number)
-            : parseFloat(String(a[sortKey])) || 0;
+            : Number.parseFloat(String(a[sortKey])) || 0;
         valB =
           typeof b[sortKey] === 'number'
             ? (b[sortKey] as number)
-            : parseFloat(String(b[sortKey])) || 0;
+            : Number.parseFloat(String(b[sortKey])) || 0;
       } else {
         valA = a[sortKey]?.toString().toLowerCase?.() ?? '';
         valB = b[sortKey]?.toString().toLowerCase?.() ?? '';
       }
+
       if (valA < valB) {
-        return sortDirection === 'asc' ? -1 : 1;
+        return sortDirection === 'ascending' ? -1 : 1;
       }
+
       if (valA > valB) {
-        return sortDirection === 'asc' ? 1 : -1;
+        return sortDirection === 'ascending' ? 1 : -1;
       }
+
       return 0;
     });
   }
@@ -188,6 +194,7 @@ class UnmappedFilesTable extends Component<
     if (this.state.allUnselected) {
       return [];
     }
+
     return getSelectedIds(this.state.selectedState);
   };
 
@@ -284,6 +291,9 @@ class UnmappedFilesTable extends Component<
       error,
       items,
       columns,
+      sortKey,
+      sortDirection,
+      onSortPress,
       onTableOptionChange,
       isScanningFolders,
       isCleaningUnmappedFiles,
@@ -292,7 +302,7 @@ class UnmappedFilesTable extends Component<
       deleteUnmappedFiles,
       ...otherProps
     } = this.props;
-    const { allSelected, allUnselected, sortKey, sortDirection } = this.state;
+    const { allSelected, allUnselected } = this.state;
     const selectedTrackFileIds = this.getSelectedIds();
     const sortedItems = this.getSortedItems();
     return (
@@ -354,13 +364,11 @@ class UnmappedFilesTable extends Component<
               header={
                 <UnmappedFilesTableHeader
                   columns={columns}
-                  sortKey={sortKey === null ? undefined : sortKey}
-                  sortDirection={
-                    sortDirection === null ? undefined : sortDirection
-                  }
+                  sortKey={sortKey}
+                  sortDirection={sortDirection}
                   allSelected={allSelected}
                   allUnselected={allUnselected}
-                  onSortColumnPress={this.onSortColumnPress}
+                  onSortPress={onSortPress}
                   onTableOptionChange={onTableOptionChange}
                   onSelectAllChange={this.onSelectAllChange}
                 />

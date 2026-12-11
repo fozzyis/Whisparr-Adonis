@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
-import { createSelector } from 'reselect';
-import AppState from 'App/State/AppState';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import themes from 'Styles/Themes';
 
-function createThemeSelector() {
-  return createSelector(
-    (state: AppState) => state.settings.ui.item.theme || window.Whisparr.theme,
-    (theme) => theme
-  );
-}
+const systemTheme = () =>
+  window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 
-const useTheme = () => {
-  const selectedTheme = useSelector(createThemeSelector());
-  const [resolvedTheme, setResolvedTheme] = useState(selectedTheme);
+const useTheme = (): 'dark' | 'light' => {
+  // `theme` is undefined until `/config/ui` resolves, and the server hands the
+  // page its own copy in `window.Whisparr.theme` for exactly that window.
+  const selectedTheme = useUiSettingsValues().theme || window.Whisparr.theme;
+
+  // Resolve `auto` here rather than leaving it to the effect: the effect runs
+  // after the first paint, so anything reading the theme during that render --
+  // `useThemeColor` indexes `themes` by it -- got `auto`, which is not a theme.
+  const [resolvedTheme, setResolvedTheme] = useState(() =>
+    selectedTheme === 'auto' ? systemTheme() : selectedTheme
+  );
 
   useEffect(() => {
     if (selectedTheme !== 'auto') {
@@ -22,11 +24,7 @@ const useTheme = () => {
     }
 
     const applySystemTheme = () => {
-      setResolvedTheme(
-        window.matchMedia('(prefers-color-scheme: dark)').matches
-          ? 'dark'
-          : 'light'
-      );
+      setResolvedTheme(systemTheme());
     };
 
     applySystemTheme();

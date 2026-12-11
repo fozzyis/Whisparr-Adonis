@@ -1,33 +1,32 @@
 import React from 'react';
-import { useSelector } from 'react-redux';
+import { useQueueItemForMovie } from 'Activity/Queue/Details/useQueueDetails';
 import QueueDetails from 'Activity/Queue/QueueDetails';
 import Icon from 'Components/Icon';
 import ProgressBar from 'Components/ProgressBar';
 import { icons, kinds, sizes } from 'Helpers/Props';
 import Movie from 'Movie/Movie';
-import useMovie, { MovieEntity } from 'Movie/useMovie';
-import useMovieFile from 'MovieFile/useMovieFile';
-import { createQueueItemSelectorForHook } from 'Store/Selectors/createQueueItemSelector';
+import { useMovie } from 'Movie/useMovie';
+import { useSingleMovieFile } from 'MovieFile/useMovieFile';
 import translate from 'Utilities/String/translate';
 import MovieQuality from './MovieQuality';
-import styles from './MovieStatus.css';
+import styles from './MovieStatus.module.css';
 
 interface MovieStatusProps {
   movieId: number;
-  movieEntity?: MovieEntity;
+  movieEntity?: Movie;
   movieFileId: number | undefined;
 }
 
 function MovieStatus({ movieId, movieFileId }: MovieStatusProps) {
-  const {
-    isAvailable,
-    monitored,
-    grabbed = false,
-  } = useMovie(movieId) as Movie;
+  const queueItem = useQueueItemForMovie(movieId);
+  const { data: movieFile } = useSingleMovieFile(movieFileId);
+  const { data: movie } = useMovie(movieId);
 
-  const queueItem = useSelector(createQueueItemSelectorForHook(movieId));
-  const movieFile = useMovieFile(movieFileId);
+  if (!movie) {
+    return null;
+  }
 
+  const { isAvailable, monitored, grabbed = false } = movie;
   const hasMovieFile = !!movieFile;
   const isQueued = !!queueItem;
 

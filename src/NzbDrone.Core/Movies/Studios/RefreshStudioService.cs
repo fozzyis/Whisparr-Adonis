@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using NLog;
 using NzbDrone.Common.Instrumentation.Extensions;
 using NzbDrone.Core.Configuration;
@@ -12,7 +13,6 @@ using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.MetadataSource;
 using NzbDrone.Core.Movies.Studios.Commands;
-using NzbDrone.Core.Movies.Studios.Events;
 
 namespace NzbDrone.Core.Movies.Studios
 {
@@ -93,7 +93,6 @@ namespace NzbDrone.Core.Movies.Studios
             // Aliases
 
             _logger.Debug("Finished studio metadata refresh for {0}", studio.Title);
-            _eventAggregator.PublishEvent(new StudioUpdatedEvent(studio));
 
             return studio;
         }
@@ -107,12 +106,31 @@ namespace NzbDrone.Core.Movies.Studios
 
             // Chunk the into smaller lists
             var chunkSize = 10;
-            var studioWork = _movieInfo.GetStudioWorks(studio.ForeignId);
+
+            // The global master switch overrides the studio's own setting, so
+            // turning it off leaves discovery intact but adds works unmonitored
+            // and without a search on add.
+            var monitorNewItems = _configService.WhisparrMonitorNewItems && studio.WhisparrMonitorNewItems;
+
+            (List<string> StashdbIds, List<string> TpdbIds, List<int> TmdbIds) studioWork;
+
+            try
+            {
+                studioWork = _movieInfo.GetStudioWorks(studio.ForeignId);
+            }
+            catch (WebException ex)
+            {
+                _logger.Warn(
+                    ex,
+                    "Unable to refresh works for studio '{0}' ({1}). Skipping studio.",
+                    studio.Title,
+                    studio.ForeignId);
+
+                return;
+            }
 
             if (studio.Monitored)
             {
-                // var studioWork = _movieInfo.GetStudioWorks(studio.ForeignId);
-
                 var existingScenes = _movieService.AllMovieStashIds();
                 var excludedScenes = _importListExclusionService.GetAllExclusions().Select(e => e.ForeignId);
                 var scenesToAdd = studioWork.StashdbIds.Where(m => !existingScenes.Contains(m)).Where(m => !excludedScenes.Contains(m));
@@ -127,10 +145,10 @@ namespace NzbDrone.Core.Movies.Studios
                         RootFolderPath = studio.RootFolderPath,
                         AddOptions = new AddMovieOptions
                         {
-                            SearchForMovie = studio.SearchOnAdd,
+                            SearchForMovie = studio.SearchOnAdd && monitorNewItems,
                             AddMethod = AddMovieMethod.Studio
                         },
-                        Monitored = true,
+                        Monitored = monitorNewItems,
                         Tags = studio.Tags
                     }).Chunk(chunkSize);
 
@@ -172,10 +190,10 @@ namespace NzbDrone.Core.Movies.Studios
                             RootFolderPath = studio.RootFolderPath,
                             AddOptions = new AddMovieOptions
                             {
-                                SearchForMovie = studio.SearchOnAdd,
+                                SearchForMovie = studio.SearchOnAdd && monitorNewItems,
                                 AddMethod = AddMovieMethod.Studio
                             },
-                            Monitored = true,
+                            Monitored = monitorNewItems,
                             Tags = studio.Tags
                         }).Chunk(chunkSize);
 
@@ -209,10 +227,10 @@ namespace NzbDrone.Core.Movies.Studios
                             RootFolderPath = studio.RootFolderPath,
                             AddOptions = new AddMovieOptions
                             {
-                                SearchForMovie = studio.SearchOnAdd,
+                                SearchForMovie = studio.SearchOnAdd && monitorNewItems,
                                 AddMethod = AddMovieMethod.Studio
                             },
-                            Monitored = true,
+                            Monitored = monitorNewItems,
                             Tags = studio.Tags
                         }).Chunk(chunkSize);
 
@@ -291,12 +309,23 @@ namespace NzbDrone.Core.Movies.Studios
                         RescanMovie(movie, isNew, trigger);
                     }
 
-                    SyncStudioItems(studio);
+                    // SyncStudioItems swallows the timeout itself, but GetStudioWorks
+                    // throws HttpException for any other HTTP error and
+                    // MovieNotFoundException on a 404. Without this, either one drops
+                    // every studio the user selected after the one that failed.
+                    try
+                    {
+                        SyncStudioItems(studio);
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.Error(e, "Couldn't sync items for {0}", studio.Title);
+                    }
                 }
             }
             else
             {
-                var allStudios = _studioService.GetAllStudios().OrderBy(c => c.LastInfoSync).ToList();
+                var studioIdChunks = _studioService.AllStudioIdsByLastInfoSync().Chunk(1000);
 
                 var updatedStudios = new HashSet<string>();
 
@@ -305,24 +334,29 @@ namespace NzbDrone.Core.Movies.Studios
                     updatedStudios = _movieInfo.GetChangedStudios(message.LastStartTime.Value);
                 }
 
-                foreach (var studio in allStudios)
+                foreach (var chunk in studioIdChunks)
                 {
-                    var studioLocal = studio;
-
-                    try
+                    foreach (var studio in _studioService.GetStudios(chunk))
                     {
-                        if ((updatedStudios.Count == 0 && studio.LastInfoSync < DateTime.UtcNow.AddDays(-14)) ||
-                            updatedStudios.Contains(studio.ForeignId) ||
-                            message.Trigger == CommandTrigger.Manual)
+                        try
                         {
-                            studioLocal = RefreshStudioInfo(studioLocal.Id);
-                        }
+                            if ((updatedStudios.Count == 0 && studio.LastInfoSync < DateTime.UtcNow.AddDays(-14)) ||
+                                updatedStudios.Contains(studio.ForeignId) ||
+                                message.Trigger == CommandTrigger.Manual)
+                            {
+                                RefreshStudioInfo(studio.Id);
+                            }
 
-                        SyncStudioItems(studio);
-                    }
-                    catch (MovieNotFoundException)
-                    {
-                        _logger.Error("Studio '{0}' (StashDb {1}) was not found, it may have been removed from The Movie Database.", studio.Title, studio.ForeignId);
+                            SyncStudioItems(studio);
+                        }
+                        catch (MovieNotFoundException)
+                        {
+                            _logger.Error("Studio '{0}' (StashDb {1}) was not found, it may have been removed from The Movie Database.", studio.Title, studio.ForeignId);
+                        }
+                        catch (Exception e)
+                        {
+                            _logger.Error(e, "Couldn't refresh info for {0}", studio.Title);
+                        }
                     }
                 }
             }

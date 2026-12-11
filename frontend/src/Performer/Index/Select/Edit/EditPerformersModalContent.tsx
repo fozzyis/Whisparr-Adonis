@@ -3,21 +3,26 @@ import FormGroup from 'Components/Form/FormGroup';
 import FormInputGroup from 'Components/Form/FormInputGroup';
 import FormLabel from 'Components/Form/FormLabel';
 import Button from 'Components/Link/Button';
+import ConfirmModal from 'Components/Modal/ConfirmModal';
 import ModalBody from 'Components/Modal/ModalBody';
 import ModalContent from 'Components/Modal/ModalContent';
 import ModalFooter from 'Components/Modal/ModalFooter';
 import ModalHeader from 'Components/Modal/ModalHeader';
-import { inputTypes } from 'Helpers/Props';
+import { inputTypes, kinds } from 'Helpers/Props';
+import { PerformerVisibility } from 'Performer/Performer';
 import { EnhancedSelectInputChanged } from 'typings/inputs';
 import translate from 'Utilities/String/translate';
-import styles from './EditPerformersModalContent.css';
+import styles from './EditPerformersModalContent.module.css';
 
 interface SavePayload {
   monitored?: boolean;
   moviesMonitored?: boolean;
+  whisparrMonitorNewItems?: boolean;
+  visibility?: PerformerVisibility;
   qualityProfileId?: number;
   rootFolderPath?: string;
   searchOnAdd?: boolean;
+  afterDate?: string;
 }
 
 interface EditPerformersModalContentProps {
@@ -27,51 +32,55 @@ interface EditPerformersModalContentProps {
 }
 
 const NO_CHANGE = 'noChange';
+const SET_DATE = 'setDate';
+const CLEAR_DATE = 'clearDate';
 
-const monitoredOptions = [
-  {
-    key: NO_CHANGE,
-    get value() {
-      return translate('NoChange');
+// Every bulk select leads with a disabled "No Change"; only the choices after it
+// differ.
+function noChangeOptions(choices: [key: string, labelKey: string][]) {
+  return [
+    {
+      key: NO_CHANGE,
+      get value() {
+        return translate('NoChange');
+      },
+      disabled: true,
     },
-    disabled: true,
-  },
-  {
-    key: 'monitored',
-    get value() {
-      return translate('Monitored');
-    },
-  },
-  {
-    key: 'unmonitored',
-    get value() {
-      return translate('Unmonitored');
-    },
-  },
-];
+    ...choices.map(([key, labelKey]) => ({
+      key,
+      get value() {
+        return translate(labelKey);
+      },
+    })),
+  ];
+}
 
-const searchOnAddOptions = [
-  {
-    key: NO_CHANGE,
-    get value() {
-      return translate('NoChange');
-    },
-    disabled: true,
-  },
-  {
-    key: 'true',
-    get value() {
-      return translate('Yes');
-    },
-  },
-  {
-    key: 'false',
-    get value() {
-      return translate('No');
-    },
-  },
-];
-function EditPerformersModalContent(props: EditPerformersModalContentProps) {
+const monitoredOptions = noChangeOptions([
+  ['monitored', 'Monitored'],
+  ['unmonitored', 'Unmonitored'],
+]);
+
+const visibilityOptions = noChangeOptions([
+  ['visible', 'Visible'],
+  ['hidden', 'Hidden'],
+]);
+
+const yesNoOptions = noChangeOptions([
+  ['true', 'Yes'],
+  ['false', 'No'],
+]);
+
+// A date box on its own can't say whether a blank means "leave every performer alone"
+// or "clear them all", so the choice is made in a select and the box only appears
+// once the user has asked to set a date.
+const afterDateOptions = noChangeOptions([
+  [SET_DATE, 'SetDate'],
+  [CLEAR_DATE, 'Clear'],
+]);
+
+function EditPerformersModalContent(
+  props: Readonly<EditPerformersModalContentProps>
+) {
   const { performerIds, onSavePress, onModalClose } = props;
 
   const [monitored, setMonitored] = useState<string | number>(NO_CHANGE);
@@ -79,6 +88,13 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
   const [moviesMonitored, setMoviesMonitored] = useState<string | number>(
     NO_CHANGE
   );
+
+  const [whisparrMonitorNewItems, setWhisparrMonitorNewItems] = useState<
+    string | number
+  >(NO_CHANGE);
+
+  const [visibility, setVisibility] = useState<string | number>(NO_CHANGE);
+  const [isConfirmHideModalOpen, setIsConfirmHideModalOpen] = useState(false);
 
   const [qualityProfileId, setQualityProfileId] = useState<string | number>(
     NO_CHANGE
@@ -88,6 +104,11 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
     NO_CHANGE
   );
   const [searchOnAdd, setSearchOnAdd] = useState<string | number>(NO_CHANGE);
+
+  const [afterDateMode, setAfterDateMode] = useState<string | number>(
+    NO_CHANGE
+  );
+  const [afterDate, setAfterDate] = useState('');
 
   const save = useCallback(() => {
     let hasChanges = false;
@@ -101,6 +122,16 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
     if (moviesMonitored !== NO_CHANGE) {
       hasChanges = true;
       payload.moviesMonitored = moviesMonitored === 'monitored';
+    }
+
+    if (whisparrMonitorNewItems !== NO_CHANGE) {
+      hasChanges = true;
+      payload.whisparrMonitorNewItems = whisparrMonitorNewItems === 'true';
+    }
+
+    if (visibility !== NO_CHANGE) {
+      hasChanges = true;
+      payload.visibility = visibility as PerformerVisibility;
     }
 
     if (qualityProfileId !== NO_CHANGE) {
@@ -118,6 +149,14 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
       payload.searchOnAdd = searchOnAdd === 'true';
     }
 
+    if (afterDateMode === CLEAR_DATE) {
+      hasChanges = true;
+      payload.afterDate = '';
+    } else if (afterDateMode === SET_DATE && afterDate) {
+      hasChanges = true;
+      payload.afterDate = afterDate;
+    }
+
     if (hasChanges) {
       onSavePress(payload);
     }
@@ -126,9 +165,13 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
   }, [
     monitored,
     moviesMonitored,
+    whisparrMonitorNewItems,
+    visibility,
     qualityProfileId,
     rootFolderPath,
     searchOnAdd,
+    afterDateMode,
+    afterDate,
     onSavePress,
     onModalClose,
   ]);
@@ -142,6 +185,12 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
         case 'moviesMonitored':
           setMoviesMonitored(value);
           break;
+        case 'whisparrMonitorNewItems':
+          setWhisparrMonitorNewItems(value);
+          break;
+        case 'visibility':
+          setVisibility(value);
+          break;
         case 'qualityProfileId':
           setQualityProfileId(value);
           break;
@@ -151,6 +200,12 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
         case 'searchOnAdd':
           setSearchOnAdd(value);
           break;
+        case 'afterDateMode':
+          setAfterDateMode(value);
+          break;
+        case 'afterDate':
+          setAfterDate(value as string);
+          break;
         default:
           console.warn('EditPerformersModalContent Unknown Input');
       }
@@ -158,9 +213,25 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
     [setMonitored]
   );
 
+  // Hiding unmonitors the performers and deletes their artwork, so it's
+  // confirmed before it goes out.
   const onSavePressWrapper = useCallback(() => {
+    if (visibility === 'hidden') {
+      setIsConfirmHideModalOpen(true);
+      return;
+    }
+
+    save();
+  }, [visibility, save]);
+
+  const onConfirmHide = useCallback(() => {
+    setIsConfirmHideModalOpen(false);
     save();
   }, [save]);
+
+  const onCancelHide = useCallback(() => {
+    setIsConfirmHideModalOpen(false);
+  }, []);
 
   const selectedCount = performerIds.length;
 
@@ -191,6 +262,32 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
             helpText={translate('MonitoredPerformerMovieHelpText')}
             value={moviesMonitored}
             values={monitoredOptions}
+            onChange={onInputChange}
+          />
+        </FormGroup>
+
+        <FormGroup>
+          <FormLabel>{translate('WhisparrMonitorNewItems')}</FormLabel>
+
+          <FormInputGroup
+            type={inputTypes.SELECT}
+            name="whisparrMonitorNewItems"
+            helpText={translate('WhisparrMonitorNewItemsEntityHelpText')}
+            value={whisparrMonitorNewItems}
+            values={yesNoOptions}
+            onChange={onInputChange}
+          />
+        </FormGroup>
+
+        <FormGroup>
+          <FormLabel>{translate('Visibility')}</FormLabel>
+
+          <FormInputGroup
+            type={inputTypes.SELECT}
+            name="visibility"
+            helpText={translate('VisiblePerformerHelpText')}
+            value={visibility}
+            values={visibilityOptions}
             onChange={onInputChange}
           />
         </FormGroup>
@@ -231,10 +328,36 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
             name="searchOnAdd"
             helpText={translate('SearchOnAddPerformerHelpText')}
             value={searchOnAdd}
-            values={searchOnAddOptions}
+            values={yesNoOptions}
             onChange={onInputChange}
           />
         </FormGroup>
+
+        <FormGroup>
+          <FormLabel>{translate('MonitorAfter')}</FormLabel>
+
+          <FormInputGroup
+            type={inputTypes.SELECT}
+            name="afterDateMode"
+            value={afterDateMode}
+            values={afterDateOptions}
+            onChange={onInputChange}
+          />
+        </FormGroup>
+
+        {afterDateMode === SET_DATE ? (
+          <FormGroup>
+            <FormLabel>{translate('Date')}</FormLabel>
+
+            <FormInputGroup
+              type={inputTypes.DATE}
+              name="afterDate"
+              helpText={translate('MonitorAfterPerformerHelpText')}
+              value={afterDate}
+              onChange={onInputChange}
+            />
+          </FormGroup>
+        ) : null}
       </ModalBody>
 
       <ModalFooter className={styles.modalFooter}>
@@ -250,6 +373,18 @@ function EditPerformersModalContent(props: EditPerformersModalContentProps) {
           </Button>
         </div>
       </ModalFooter>
+
+      <ConfirmModal
+        isOpen={isConfirmHideModalOpen}
+        kind={kinds.DANGER}
+        title={translate('HidePerformers')}
+        message={translate('HidePerformersMessageText', {
+          count: selectedCount,
+        })}
+        confirmLabel={translate('Hide')}
+        onConfirm={onConfirmHide}
+        onCancel={onCancelHide}
+      />
     </ModalContent>
   );
 }

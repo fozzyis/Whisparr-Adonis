@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import { useSelect } from 'App/SelectContext';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import IconButton from 'Components/Link/IconButton';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
@@ -10,46 +11,55 @@ import RelativeDateCell from 'Components/Table/Cells/RelativeDateCell';
 import VirtualTableRowCell from 'Components/Table/Cells/VirtualTableRowCell';
 import VirtualTableSelectCell from 'Components/Table/Cells/VirtualTableSelectCell';
 import Column from 'Components/Table/Column';
-import TmdbRating from 'Components/TmdbRating';
 import Tooltip from 'Components/Tooltip/Tooltip';
 import { icons, kinds } from 'Helpers/Props';
 import DeleteMovieModal from 'Movie/Delete/DeleteMovieModal';
 import MovieDetailsLinks from 'Movie/Details/MovieDetailsLinks';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
-import createMovieIndexItemSelector from 'Movie/Index/createMovieIndexItemSelector';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import MovieTitleLink from 'Movie/MovieTitleLink';
-import { executeCommand } from 'Store/Actions/commandActions';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import QualityProfileName from 'Settings/Profiles/Quality/QualityProfileName';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import { SelectStateInputProps } from 'typings/props';
 import formatRuntime from 'Utilities/Date/formatRuntime';
 import formatBytes from 'Utilities/Number/formatBytes';
 import translate from 'Utilities/String/translate';
+import { useMovieIndexOption } from '../movieIndexOptionsStore';
 import MovieIndexProgressBar from '../ProgressBar/MovieIndexProgressBar';
 import MovieStatusCell from './MovieStatusCell';
-import selectTableOptions from './selectTableOptions';
-import styles from './MovieIndexRow.css';
+import styles from './MovieIndexRow.module.css';
 
 interface MovieIndexRowProps {
-  movieId: number;
+  movie: Movie;
   sortKey: string;
   columns: Column[];
   isSelectMode: boolean;
 }
 
 function MovieIndexRow(props: MovieIndexRowProps) {
-  const { movieId, columns, isSelectMode } = props;
+  const { movie, columns, isSelectMode } = props;
+  const movieId = movie.id;
 
-  const { movie, qualityProfile, isRefreshingMovie, isSearchingMovie } =
-    useSelector(createMovieIndexItemSelector(props.movieId));
+  const executingCommands = useExecutingCommands();
 
-  const { showSearchAction } = useSelector(selectTableOptions);
+  const isRefreshingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === movieId
+  );
 
-  const { movieRuntimeFormat } = useSelector(createUISettingsSelector());
+  const isSearchingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === movieId
+  );
+
+  const { showSearchAction } = useMovieIndexOption('tableOptions');
+
+  const { movieRuntimeFormat } = useUiSettingsValues();
 
   const {
     monitored,
     foreignId,
+    titleSlug,
     title,
     website,
     studioTitle,
@@ -62,7 +72,6 @@ function MovieIndexRow(props: MovieIndexRowProps) {
     runtime,
     path,
     genres = [],
-    ratings,
     tags = [],
     tmdbId,
     tpdbId,
@@ -74,28 +83,24 @@ function MovieIndexRow(props: MovieIndexRowProps) {
 
   const { sizeOnDisk = 0, releaseGroups = [] } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [isEditMovieModalOpen, setIsEditMovieModalOpen] = useState(false);
   const [isDeleteMovieModalOpen, setIsDeleteMovieModalOpen] = useState(false);
   const [selectState, selectDispatch] = useSelect();
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onEditMoviePress = useCallback(() => {
     setIsEditMovieModalOpen(true);
@@ -162,12 +167,12 @@ function MovieIndexRow(props: MovieIndexRowProps) {
         if (name === 'sortTitle') {
           return (
             <VirtualTableRowCell key={name} className={styles[name]}>
-              <MovieTitleLink foreignId={foreignId} title={title} />
+              <MovieTitleLink titleSlug={titleSlug} title={title} />
             </VirtualTableRowCell>
           );
         }
 
-        if (name === 'studio') {
+        if (name === 'studioTitle') {
           return (
             <VirtualTableRowCell key={name} className={styles[name]}>
               {studioTitle}
@@ -186,7 +191,7 @@ function MovieIndexRow(props: MovieIndexRowProps) {
         if (name === 'qualityProfileId') {
           return (
             <VirtualTableRowCell key={name} className={styles[name]}>
-              {qualityProfile?.name ?? ''}
+              <QualityProfileName qualityProfileId={movie.qualityProfileId} />
             </VirtualTableRowCell>
           );
         }
@@ -279,14 +284,6 @@ function MovieIndexRow(props: MovieIndexRowProps) {
           );
         }
 
-        if (name === 'tmdbRating') {
-          return (
-            <VirtualTableRowCell key={name} className={styles[name]}>
-              {ratings.tmdb ? <TmdbRating ratings={ratings} /> : null}
-            </VirtualTableRowCell>
-          );
-        }
-
         if (name === 'releaseGroups') {
           const joinedReleaseGroups = releaseGroups.join(', ');
           const truncatedReleaseGroups =
@@ -358,14 +355,14 @@ function MovieIndexRow(props: MovieIndexRowProps) {
 
       <EditMovieModal
         isOpen={isEditMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onEditMovieModalClose}
         onDeleteMoviePress={onDeleteMoviePress}
       />
 
       <DeleteMovieModal
         isOpen={isDeleteMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onDeleteMovieModalClose}
       />
     </>

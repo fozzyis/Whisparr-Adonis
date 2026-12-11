@@ -1,15 +1,13 @@
-import React, { useEffect } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import React from 'react';
 import Alert from 'Components/Alert';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
 import Column from 'Components/Table/Column';
 import Table from 'Components/Table/Table';
 import TableBody from 'Components/Table/TableBody';
 import { kinds } from 'Helpers/Props';
-import { fetchRootFolders } from 'Store/Actions/rootFolderActions';
-import createRootFoldersSelector from 'Store/Selectors/createRootFoldersSelector';
 import translate from 'Utilities/String/translate';
 import RootFolderRow from './RootFolderRow';
+import useRootFolders, { useSortedRootFolders } from './useRootFolders';
 
 const rootFolderColumns: Column[] = [
   {
@@ -23,6 +21,11 @@ const rootFolderColumns: Column[] = [
     isVisible: true,
   },
   {
+    name: 'importFiles',
+    label: () => translate('ImportFiles'),
+    isVisible: true,
+  },
+  {
     name: 'actions',
     label: '',
     isVisible: true,
@@ -30,17 +33,10 @@ const rootFolderColumns: Column[] = [
 ];
 
 function RootFolders() {
-  const { isFetching, isPopulated, error, items } = useSelector(
-    createRootFoldersSelector()
-  );
+  const { isFetching, isFetched, error } = useRootFolders();
+  const rootFolders = useSortedRootFolders();
 
-  const dispatch = useDispatch();
-
-  useEffect(() => {
-    dispatch(fetchRootFolders());
-  }, [dispatch]);
-
-  if (isFetching && !isPopulated) {
+  if (isFetching && !isFetched) {
     return <LoadingIndicator />;
   }
 
@@ -53,7 +49,7 @@ function RootFolders() {
   return (
     <Table columns={rootFolderColumns}>
       <TableBody>
-        {items.map((rootFolder) => {
+        {rootFolders.map((rootFolder) => {
           return (
             <RootFolderRow
               key={rootFolder.id}
@@ -61,6 +57,7 @@ function RootFolders() {
               path={rootFolder.path}
               accessible={rootFolder.accessible}
               freeSpace={rootFolder.freeSpace}
+              importFiles={rootFolder.importFiles}
             />
           );
         })}

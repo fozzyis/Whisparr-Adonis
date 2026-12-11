@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import { useSelect } from 'App/SelectContext';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import IconButton from 'Components/Link/IconButton';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
@@ -13,39 +14,50 @@ import Column from 'Components/Table/Column';
 import Tooltip from 'Components/Tooltip/Tooltip';
 import { icons, kinds } from 'Helpers/Props';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import DeleteSceneModal from 'Scene/Delete/DeleteSceneModal';
 import SceneDetailsLinks from 'Scene/Details/SceneDetailsLinks';
-import createSceneIndexItemSelector from 'Scene/Index/createSceneIndexItemSelector';
 import SceneStudioTitleLink from 'Scene/SceneStudioTitleLink';
 import SceneTitleLink from 'Scene/SceneTitleLink';
-import { executeCommand } from 'Store/Actions/commandActions';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import { SelectStateInputProps } from 'typings/props';
 import formatRuntime from 'Utilities/Date/formatRuntime';
 import formatBytes from 'Utilities/Number/formatBytes';
 import translate from 'Utilities/String/translate';
 import SceneIndexProgressBar from '../ProgressBar/SceneIndexProgressBar';
+import { useSceneIndexOption } from '../sceneIndexOptionsStore';
 import SceneStatusCell from './SceneStatusCell';
-import selectTableOptions from './selectTableOptions';
-import styles from './SceneIndexRow.css';
+import styles from './SceneIndexRow.module.css';
 
 interface SceneIndexRowProps {
-  sceneId: number;
+  scene: Movie;
   sortKey: string;
   columns: Column[];
   isSelectMode: boolean;
 }
 
-function SceneIndexRow(props: SceneIndexRowProps) {
-  const { sceneId, columns, isSelectMode } = props;
+function SceneIndexRow(props: Readonly<SceneIndexRowProps>) {
+  const { scene, columns, isSelectMode } = props;
+  const sceneId = scene.id;
 
-  const { scene, qualityProfile, isRefreshingScene, isSearchingScene } =
-    useSelector(createSceneIndexItemSelector(props.sceneId));
+  const qualityProfile = useQualityProfile(scene.qualityProfileId);
 
-  const { showSearchAction } = useSelector(selectTableOptions);
+  const executingCommands = useExecutingCommands();
 
-  const { movieRuntimeFormat } = useSelector(createUISettingsSelector());
+  const isRefreshingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === sceneId
+  );
+
+  const isSearchingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === sceneId
+  );
+
+  const { showSearchAction } = useSceneIndexOption('tableOptions');
+
+  const { movieRuntimeFormat } = useUiSettingsValues();
 
   const {
     monitored,
@@ -72,28 +84,24 @@ function SceneIndexRow(props: SceneIndexRowProps) {
 
   const { sizeOnDisk = 0, releaseGroups = [] } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [isEditSceneModalOpen, setIsEditSceneModalOpen] = useState(false);
   const [isDeleteSceneModalOpen, setIsDeleteSceneModalOpen] = useState(false);
   const [selectState, selectDispatch] = useSelect();
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onEditScenePress = useCallback(() => {
     setIsEditSceneModalOpen(true);
@@ -165,16 +173,13 @@ function SceneIndexRow(props: SceneIndexRowProps) {
           );
         }
 
-        if (name === 'studio') {
+        if (name === 'studioTitle') {
           return (
             <VirtualTableRowCell key={name} className={styles[name]}>
               <SceneStudioTitleLink
                 studioForeignId={studioForeignId}
                 studioTitle={studioTitle}
-                className={styles.studio}
-              >
-                {studioTitle}
-              </SceneStudioTitleLink>
+              />
             </VirtualTableRowCell>
           );
         }
@@ -350,14 +355,14 @@ function SceneIndexRow(props: SceneIndexRowProps) {
 
       <EditMovieModal
         isOpen={isEditSceneModalOpen}
-        movieId={sceneId}
+        movie={scene}
         onModalClose={onEditSceneModalClose}
         onDeleteMoviePress={onDeleteScenePress}
       />
 
       <DeleteSceneModal
         isOpen={isDeleteSceneModalOpen}
-        sceneId={sceneId}
+        scene={scene}
         onModalClose={onDeleteSceneModalClose}
       />
     </>

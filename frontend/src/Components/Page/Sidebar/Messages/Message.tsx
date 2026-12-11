@@ -1,11 +1,9 @@
 import classNames from 'classnames';
 import React, { useEffect, useMemo, useRef } from 'react';
-import { useDispatch } from 'react-redux';
-import { MessageType } from 'App/State/MessagesAppState';
+import { hideMessage, MessageType } from 'App/messagesStore';
 import Icon, { IconName } from 'Components/Icon';
 import { icons } from 'Helpers/Props';
-import { hideMessage } from 'Store/Actions/appActions';
-import styles from './Message.css';
+import styles from './Message.module.css';
 
 interface MessageProps {
   id: number;
@@ -16,8 +14,10 @@ interface MessageProps {
 }
 
 function Message({ id, hideAfter, name, message, type }: MessageProps) {
-  const dispatch = useDispatch();
-  const dismissTimeout = useRef<ReturnType<typeof setTimeout>>();
+  const dismissTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const isError = type === 'error';
 
   const icon: IconName = useMemo(() => {
     switch (name) {
@@ -43,7 +43,7 @@ function Message({ id, hideAfter, name, message, type }: MessageProps) {
   useEffect(() => {
     if (hideAfter) {
       dismissTimeout.current = setTimeout(() => {
-        dispatch(hideMessage({ id }));
+        hideMessage({ id });
 
         dismissTimeout.current = undefined;
       }, hideAfter * 1000);
@@ -54,12 +54,16 @@ function Message({ id, hideAfter, name, message, type }: MessageProps) {
         clearTimeout(dismissTimeout.current);
       }
     };
-  }, [id, hideAfter, message, type, dispatch]);
+  }, [id, hideAfter, message, type]);
 
   return (
-    <div className={classNames(styles.message, styles[type])}>
+    <div
+      className={classNames(styles.message, styles[type])}
+      role={isError ? 'alert' : 'status'}
+      aria-atomic={true}
+    >
       <div className={styles.iconContainer}>
-        <Icon name={icon} title={name} />
+        <Icon name={icon} aria-hidden={true} />
       </div>
 
       <div className={styles.text}>{message}</div>

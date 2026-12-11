@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using DryIoc.ImTools;
 using NLog;
 using NzbDrone.Common.Extensions;
@@ -14,7 +15,6 @@ using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.MetadataSource;
 using NzbDrone.Core.Movies.Performers.Commands;
-using NzbDrone.Core.Movies.Performers.Events;
 
 namespace NzbDrone.Core.Movies.Performers
 {
@@ -69,14 +69,13 @@ namespace NzbDrone.Core.Movies.Performers
             {
                 performerInfo = _movieInfo.GetPerformerInfo(performer.ForeignId);
             }
-            catch (MovieNotFoundException)
+            catch (MovieNotFoundException ex)
             {
                 if (performer.Status != PerformerStatus.Deleted)
                 {
                     performer.Status = PerformerStatus.Deleted;
                     _performerService.Update(performer);
-                    _logger.Debug("Performer not found on StashDB for {0}", performer);
-                    _eventAggregator.PublishEvent(new PerformerUpdatedEvent(performer));
+                    _logger.Debug(ex, "Performer not found on StashDB for {0}", performer);
                 }
 
                 throw;
@@ -90,17 +89,31 @@ namespace NzbDrone.Core.Movies.Performers
 
             performer.TmdbId = performerInfo.TmdbId;
             performer.TpdbId = performerInfo.TpdbId;
-            performer.Age = performerInfo.Age;
-            performer.CareerEnd = performerInfo.CareerEnd;
-            performer.CareerStart = performerInfo.CareerStart;
-            performer.CleanName = performerInfo.CleanName;
-            performer.Ethnicity = performerInfo.Ethnicity;
             performer.Gender = performerInfo.Gender;
+            performer.Age = performerInfo.Age;
+            performer.BirthDate = performerInfo.BirthDate;
+            performer.DeathDate = performerInfo.DeathDate;
+            performer.Ethnicity = performerInfo.Ethnicity;
+            performer.Country = performerInfo.Country;
+            performer.EyeColor = performerInfo.EyeColor;
             performer.HairColor = performerInfo.HairColor;
-            performer.Images = performerInfo.Images;
-            performer.LastInfoSync = DateTime.UtcNow;
+            performer.Height = performerInfo.Height;
+            performer.CupSize = performerInfo.CupSize;
+            performer.BandSize = performerInfo.BandSize;
+            performer.WaistSize = performerInfo.WaistSize;
+            performer.HipSize = performerInfo.HipSize;
+            performer.BreastType = performerInfo.BreastType;
+            performer.Tattoos = performerInfo.Tattoos;
+            performer.Piercings = performerInfo.Piercings;
+            performer.Status = performerInfo.Status;
+            performer.CareerStart = performerInfo.CareerStart;
+            performer.CareerEnd = performerInfo.CareerEnd;
             performer.Name = performerInfo.Name;
             performer.SortName = performerInfo.SortName;
+            performer.Aliases = performerInfo.Aliases;
+            performer.CleanName = performerInfo.CleanName;
+            performer.Images = performerInfo.Images;
+            performer.LastInfoSync = DateTime.UtcNow;
             performer.Status = performerInfo.Status;
 
             if (performerInfo.MergedIntoId.IsNotNullOrWhiteSpace())
@@ -115,10 +128,12 @@ namespace NzbDrone.Core.Movies.Performers
                     {
                         ForeignId = performerInfo.MergedIntoId,
                         Monitored = performer.Monitored,
+                        WhisparrMonitorNewItems = performer.WhisparrMonitorNewItems,
                         QualityProfileId = performer.QualityProfileId,
                         RootFolderPath = performer.RootFolderPath,
                         SearchOnAdd = performer.SearchOnAdd,
-                        Tags = performer.Tags
+                        Tags = performer.Tags,
+                        Visibility = performer.Visibility
                     };
 
                     _addPerformerService.AddPerformer(newPerformer, true);
@@ -128,7 +143,6 @@ namespace NzbDrone.Core.Movies.Performers
             _performerService.Update(performer);
 
             _logger.Debug("Finished performer metadata refresh for {0}", performer.Name);
-            _eventAggregator.PublishEvent(new PerformerUpdatedEvent(performer));
 
             return performer;
         }
@@ -142,7 +156,28 @@ namespace NzbDrone.Core.Movies.Performers
 
             // Chunk the into smaller lists
             var chunkSize = 10;
-            var performerWork = _movieInfo.GetPerformerWorks(performer.ForeignId);
+
+            // The global master switch overrides the performer's own setting, so
+            // turning it off leaves discovery intact but adds works unmonitored
+            // and without a search on add.
+            var monitorNewItems = _configService.WhisparrMonitorNewItems && performer.WhisparrMonitorNewItems;
+
+            (List<string> StashdbIds, List<string> TpdbIds, List<int> TmdbIds) performerWork;
+
+            try
+            {
+                performerWork = _movieInfo.GetPerformerWorks(performer.ForeignId);
+            }
+            catch (WebException ex)
+            {
+                _logger.Warn(
+                    ex,
+                    "Unable to refresh works for performer '{0}' ({1}). Skipping performer.",
+                    performer.Name,
+                    performer.ForeignId);
+
+                return;
+            }
 
             if (performer.Monitored)
             {
@@ -160,10 +195,10 @@ namespace NzbDrone.Core.Movies.Performers
                         RootFolderPath = performer.RootFolderPath,
                         AddOptions = new AddMovieOptions
                         {
-                            SearchForMovie = performer.SearchOnAdd,
+                            SearchForMovie = performer.SearchOnAdd && monitorNewItems,
                             AddMethod = AddMovieMethod.Performer
                         },
-                        Monitored = true,
+                        Monitored = monitorNewItems,
                         Tags = performer.Tags
                     }).Chunk(chunkSize);
 
@@ -201,10 +236,10 @@ namespace NzbDrone.Core.Movies.Performers
                             RootFolderPath = performer.RootFolderPath,
                             AddOptions = new AddMovieOptions
                             {
-                                SearchForMovie = performer.SearchOnAdd,
+                                SearchForMovie = performer.SearchOnAdd && monitorNewItems,
                                 AddMethod = AddMovieMethod.Performer
                             },
-                            Monitored = true,
+                            Monitored = monitorNewItems,
                             Tags = performer.Tags
                         }).Chunk(chunkSize);
 
@@ -237,10 +272,10 @@ namespace NzbDrone.Core.Movies.Performers
                             RootFolderPath = performer.RootFolderPath,
                             AddOptions = new AddMovieOptions
                             {
-                                SearchForMovie = performer.SearchOnAdd,
+                                SearchForMovie = performer.SearchOnAdd && monitorNewItems,
                                 AddMethod = AddMovieMethod.Performer
                             },
-                            Monitored = true,
+                            Monitored = monitorNewItems,
                             Tags = performer.Tags
                         }).Chunk(chunkSize);
 
@@ -319,13 +354,23 @@ namespace NzbDrone.Core.Movies.Performers
                         RescanMovie(movie, isNew, trigger);
                     }
 
-                    SyncPerformerItems(performer);
+                    // SyncPerformerItems swallows the timeout itself, but
+                    // GetPerformerWorks throws HttpException for any other HTTP error
+                    // and MovieNotFoundException on a 404. Without this, either one
+                    // drops every performer the user selected after the one that failed.
+                    try
+                    {
+                        SyncPerformerItems(performer);
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.Error(e, "Couldn't sync items for {0}", performer.Name);
+                    }
                 }
             }
             else
             {
-                var allPerformers = _performerService.GetAllPerformers().OrderBy(c => c.LastInfoSync).ToList();
-
+                var performerIdChunks = _performerService.AllPerformerIdsByLastInfoSync().Chunk(1000);
                 var updatePerformers = new HashSet<string>();
 
                 if (message.LastStartTime.HasValue && message.LastStartTime.Value.AddDays(14) > DateTime.UtcNow)
@@ -333,24 +378,29 @@ namespace NzbDrone.Core.Movies.Performers
                     updatePerformers = _movieInfo.GetChangedPerformers(message.LastStartTime.Value);
                 }
 
-                foreach (var performer in allPerformers)
+                foreach (var chunk in performerIdChunks)
                 {
-                    var performerLocal = performer;
-
-                    try
+                    foreach (var performer in _performerService.GetPerformers(chunk))
                     {
-                        if ((updatePerformers.Count == 0 && performer.LastInfoSync < DateTime.UtcNow.AddDays(-14)) ||
-                            updatePerformers.Contains(performer.ForeignId) ||
-                            message.Trigger == CommandTrigger.Manual)
+                        try
                         {
-                            performerLocal = RefreshPerformerInfo(performerLocal.Id);
-                        }
+                            if ((updatePerformers.Count == 0 && performer.LastInfoSync < DateTime.UtcNow.AddDays(-14)) ||
+                                updatePerformers.Contains(performer.ForeignId) ||
+                                message.Trigger == CommandTrigger.Manual)
+                            {
+                                RefreshPerformerInfo(performer.Id);
+                            }
 
-                        SyncPerformerItems(performer);
-                    }
-                    catch (MovieNotFoundException)
-                    {
-                        _logger.Error("Performer '{0}' (StashDb {1}) was not found, it may have been removed from The Movie Database.", performer.Name, performer.ForeignId);
+                            SyncPerformerItems(performer);
+                        }
+                        catch (MovieNotFoundException ex)
+                        {
+                            _logger.Error(ex, "Performer '{0}' (StashDb {1}) was not found, it may have been removed from The Movie Database.", performer.Name, performer.ForeignId);
+                        }
+                        catch (Exception e)
+                        {
+                            _logger.Error(e, "Couldn't refresh info for {0}", performer.Name);
+                        }
                     }
                 }
             }

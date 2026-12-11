@@ -1,14 +1,12 @@
-import React, { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
+import React from 'react';
 import Icon from 'Components/Icon';
-import MonitorToggleButton from 'Components/MonitorToggleButton';
+import StatusIndicator from 'Components/StatusIndicator';
 import VirtualTableRowCell from 'Components/Table/Cells/TableRowCell';
 import { icons } from 'Helpers/Props';
 import getMovieStatusDetails from 'Movie/getMovieStatusDetails';
 import { MovieStatus } from 'Movie/Movie';
-import { toggleMovieMonitored } from 'Store/Actions/movieActions';
 import translate from 'Utilities/String/translate';
-import styles from './MovieStatusCell.css';
+import styles from './MovieStatusCell.module.css';
 
 interface MovieStatusCellProps {
   className: string;
@@ -34,38 +32,31 @@ function MovieStatusCell(props: MovieStatusCellProps) {
 
   const statusDetails = getMovieStatusDetails(status);
 
-  const dispatch = useDispatch();
-
-  const onMonitoredPress = useCallback(() => {
-    dispatch(toggleMovieMonitored({ movieId, monitored: !monitored }));
-  }, [movieId, monitored, dispatch]);
-
   return (
     <Component className={className} {...otherProps}>
-      {isSelectMode ? (
-        <MonitorToggleButton
-          className={styles.statusIcon}
-          monitored={monitored}
-          isSaving={isSaving}
-          onPress={onMonitoredPress}
-        />
-      ) : (
-        <Icon
-          className={styles.statusIcon}
-          name={monitored ? icons.MONITORED : icons.UNMONITORED}
-          title={
-            monitored
-              ? translate('MovieIsMonitored')
-              : translate('MovieIsUnmonitored')
-          }
-        />
-      )}
-
-      <Icon
+      <StatusIndicator
         className={styles.statusIcon}
-        name={statusDetails.icon}
+        label={
+          monitored
+            ? translate('MovieIsMonitored')
+            : translate('MovieIsUnmonitored')
+        }
+        title={
+          monitored
+            ? translate('MovieIsMonitored')
+            : translate('MovieIsUnmonitored')
+        }
+      >
+        <Icon name={monitored ? icons.FILM : icons.FILMUNMONITOR} />
+      </StatusIndicator>
+
+      <StatusIndicator
+        className={styles.statusIcon}
+        label={statusDetails.message}
         title={`${statusDetails.title}: ${statusDetails.message}`}
-      />
+      >
+        <Icon name={statusDetails.icon} />
+      </StatusIndicator>
     </Component>
   );
 }

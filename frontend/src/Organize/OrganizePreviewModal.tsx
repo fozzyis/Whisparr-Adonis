@@ -1,37 +1,29 @@
-import React, { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
+import React from 'react';
 import Modal from 'Components/Modal/Modal';
-import { clearOrganizePreview } from 'Store/Actions/organizePreviewActions';
+import { sizes } from 'Helpers/Props';
 import OrganizePreviewModalContent, {
   OrganizePreviewModalContentProps,
 } from './OrganizePreviewModalContent';
 
-interface OrganizePreviewModalProps extends OrganizePreviewModalContentProps {
+type OrganizePreviewModalProps = OrganizePreviewModalContentProps & {
   isOpen: boolean;
-  onModalClose: () => void;
-}
+};
 
 function OrganizePreviewModal({
   isOpen,
-  onModalClose,
   ...otherProps
-}: OrganizePreviewModalProps) {
-  const dispatch = useDispatch();
-
-  const handleOnModalClose = useCallback(() => {
-    dispatch(clearOrganizePreview());
-    onModalClose();
-  }, [dispatch, onModalClose]);
+}: Readonly<OrganizePreviewModalProps>) {
+  const { onModalClose } = otherProps;
 
   return (
-    <Modal isOpen={isOpen} onModalClose={handleOnModalClose}>
-      {isOpen ? (
-        <OrganizePreviewModalContent
-          {...otherProps}
-          onModalClose={handleOnModalClose}
-        />
-      ) : null}
+    <Modal
+      isOpen={isOpen}
+      size={sizes.EXTRA_EXTRA_LARGE}
+      onModalClose={onModalClose}
+    >
+      {isOpen ? <OrganizePreviewModalContent {...otherProps} /> : null}
     </Modal>
   );
 }
+
 export default OrganizePreviewModal;

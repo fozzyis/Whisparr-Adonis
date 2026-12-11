@@ -1,24 +1,31 @@
 import React from 'react';
 import Modal from 'Components/Modal/Modal';
+import { sizes } from 'Helpers/Props';
 import DeleteSceneModalContent from './DeleteSceneModalContent';
 
-interface DeleteSceneModalProps {
+export interface DeleteSceneModalProps {
   isOpen: boolean;
   sceneIds: number[];
-  onModalClose(): void;
+  onDeletePress: (deleteFiles: boolean, addImportExclusion: boolean) => void;
+  onModalClose: () => void;
+  [key: string]: string | unknown;
 }
 
-function DeleteSceneModal(props: DeleteSceneModalProps) {
-  const { isOpen, sceneIds, onModalClose } = props;
-
+export function DeleteSceneModal({
+  isOpen,
+  onModalClose,
+  sceneIds,
+  onDeletePress,
+  ...otherProps
+}: DeleteSceneModalProps) {
   return (
-    <Modal isOpen={isOpen} onModalClose={onModalClose}>
+    <Modal isOpen={isOpen} size={sizes.MEDIUM} onModalClose={onModalClose}>
       <DeleteSceneModalContent
+        {...otherProps}
         sceneIds={sceneIds}
+        onDeletePress={onDeletePress}
         onModalClose={onModalClose}
       />
     </Modal>
   );
 }
-
-export default DeleteSceneModal;

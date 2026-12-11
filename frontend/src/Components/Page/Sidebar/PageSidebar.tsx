@@ -1,4 +1,3 @@
-import classNames from 'classnames';
 import React, {
   useCallback,
   useEffect,
@@ -6,26 +5,26 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import ReactDOM from 'react-dom';
-import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router';
 import QueueStatus from 'Activity/Queue/Status/QueueStatus';
+import { setIsSidebarVisible } from 'App/appStore';
 import { IconName } from 'Components/Icon';
+import IconButton from 'Components/Link/IconButton';
+import Link from 'Components/Link/Link';
 import OverlayScroller from 'Components/Scroller/OverlayScroller';
 import Scroller from 'Components/Scroller/Scroller';
 import usePrevious from 'Helpers/Hooks/usePrevious';
 import { icons } from 'Helpers/Props';
 import { VERTICAL } from 'Helpers/Props/scrollDirections';
-import { setIsSidebarVisible } from 'Store/Actions/appActions';
+import { useGeneralSettings } from 'Settings/General/useGeneralSettings';
 import dimensions from 'Styles/Variables/dimensions';
 import HealthStatus from 'System/Status/Health/HealthStatus';
 import translate from 'Utilities/String/translate';
 import Messages from './Messages/Messages';
 import PageSidebarItem from './PageSidebarItem';
-import styles from './PageSidebar.css';
+import styles from './PageSidebar.module.css';
 
-const HEADER_HEIGHT = parseInt(dimensions.headerHeight);
-const SIDEBAR_WIDTH = parseInt(dimensions.sidebarWidth);
+const SIDEBAR_WIDTH = Number.parseInt(dimensions.sidebarWidth, 10);
 
 interface SidebarItem {
   iconName?: IconName;
@@ -44,7 +43,7 @@ interface SidebarItem {
   }[];
 }
 
-const LINKS: SidebarItem[] = [
+let LINKS: SidebarItem[] = [
   {
     iconName: icons.SCENE,
     title: () => translate('Scenes'),
@@ -57,7 +56,7 @@ const LINKS: SidebarItem[] = [
       },
       {
         title: () => translate('ImportScenes'),
-        to: '/unmapped',
+        to: '/add/import/scenes',
       },
     ],
   },
@@ -72,7 +71,7 @@ const LINKS: SidebarItem[] = [
         to: '/add/new/movie',
       },
       {
-        title: () => translate('ImportLibrary'),
+        title: () => translate('ImportMovies'),
         to: '/add/import/movies',
       },
       {
@@ -147,6 +146,12 @@ const LINKS: SidebarItem[] = [
         to: '/wanted/cutoffunmet',
       },
     ],
+  },
+
+  {
+    iconName: icons.CHART,
+    title: () => translate('Statistics'),
+    to: '/statistics',
   },
 
   {
@@ -257,11 +262,10 @@ interface PageSidebarProps {
 }
 
 function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
-  const dispatch = useDispatch();
   const location = useLocation();
-  const sidebarRef = useRef(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number | null>(null);
-  const touchStartY = useRef<number | null>();
+  const touchStartY = useRef<number | null>(null);
   const wasSidebarVisible = usePrevious(isSidebarVisible);
 
   const [sidebarTransform, setSidebarTransform] = useState<{
@@ -271,15 +275,20 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
     transition: 'none',
     transform: isSidebarVisible ? 0 : SIDEBAR_WIDTH * -1,
   });
-  const [sidebarStyle, setSidebarStyle] = useState({
-    top: dimensions.headerHeight,
-    height: `${window.innerHeight - HEADER_HEIGHT}px`,
-  });
+  const { data: generalSettings } = useGeneralSettings();
 
-  const urlBase = window.Whisparr?.urlBase;
-  const pathname = urlBase
-    ? location.pathname.substr(urlBase.length) || '/'
-    : location.pathname;
+  if (generalSettings.whisparrMovieMetadataSource?.toLowerCase() === 'none') {
+    LINKS = LINKS.reduce((acc, link) => {
+      if (link.title && link.iconName === icons.FILM) {
+        return acc;
+      }
+
+      acc.push(link);
+      return acc;
+    }, [] as SidebarItem[]);
+  }
+
+  const pathname = location.pathname;
 
   const activeParent = useMemo(() => {
     const uuidRegex =
@@ -337,7 +346,7 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
 
   const handleWindowClick = useCallback(
     (event: MouseEvent) => {
-      const sidebar = ReactDOM.findDOMNode(sidebarRef.current);
+      const sidebar = sidebarRef.current;
       const toggleButton = document.getElementById('sidebar-toggle-button');
       const target = event.target;
 
@@ -353,31 +362,19 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
       ) {
         event.preventDefault();
         event.stopPropagation();
-        dispatch(setIsSidebarVisible({ isSidebarVisible: false }));
+        setIsSidebarVisible({ isSidebarVisible: false });
       }
     },
-    [isSidebarVisible, dispatch]
+    [isSidebarVisible]
   );
 
   const handleItemPress = useCallback(() => {
-    dispatch(setIsSidebarVisible({ isSidebarVisible: false }));
-  }, [dispatch]);
+    setIsSidebarVisible({ isSidebarVisible: false });
+  }, []);
 
-  const handleWindowScroll = useCallback(() => {
-    const windowScroll =
-      window.scrollY == null
-        ? document.documentElement.scrollTop
-        : window.scrollY;
-    const sidebarTop = Math.max(HEADER_HEIGHT - windowScroll, 0);
-    const sidebarHeight = window.innerHeight - sidebarTop;
-
-    if (isSmallScreen) {
-      setSidebarStyle({
-        top: `${sidebarTop}px`,
-        height: `${sidebarHeight}px`,
-      });
-    }
-  }, [isSmallScreen]);
+  const handleSidebarClosePress = useCallback(() => {
+    setIsSidebarVisible({ isSidebarVisible: false });
+  }, []);
 
   const handleTouchStart = useCallback(
     (event: TouchEvent) => {
@@ -463,7 +460,6 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
   useEffect(() => {
     if (isSmallScreen) {
       window.addEventListener('click', handleWindowClick, { capture: true });
-      window.addEventListener('scroll', handleWindowScroll);
       window.addEventListener('touchstart', handleTouchStart);
       window.addEventListener('touchmove', handleTouchMove);
       window.addEventListener('touchend', handleTouchEnd);
@@ -472,7 +468,6 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
 
     return () => {
       window.removeEventListener('click', handleWindowClick, { capture: true });
-      window.removeEventListener('scroll', handleWindowScroll);
       window.removeEventListener('touchstart', handleTouchStart);
       window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleTouchEnd);
@@ -481,7 +476,6 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
   }, [
     isSmallScreen,
     handleWindowClick,
-    handleWindowScroll,
     handleTouchStart,
     handleTouchMove,
     handleTouchEnd,
@@ -495,14 +489,14 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
         transform: isSidebarVisible ? 0 : SIDEBAR_WIDTH * -1,
       });
     } else if (sidebarTransform.transform === 0 && !isSidebarVisible) {
-      dispatch(setIsSidebarVisible({ isSidebarVisible: true }));
+      setIsSidebarVisible({ isSidebarVisible: true });
     } else if (
       sidebarTransform.transform === -SIDEBAR_WIDTH &&
       isSidebarVisible
     ) {
-      dispatch(setIsSidebarVisible({ isSidebarVisible: false }));
+      setIsSidebarVisible({ isSidebarVisible: false });
     }
-  }, [sidebarTransform, isSidebarVisible, wasSidebarVisible, dispatch]);
+  }, [sidebarTransform, isSidebarVisible, wasSidebarVisible]);
 
   const containerStyle = useMemo(() => {
     if (!isSmallScreen) {
@@ -518,15 +512,36 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
   const ScrollerComponent = isSmallScreen ? Scroller : OverlayScroller;
 
   return (
-    <div
+    <nav
       ref={sidebarRef}
-      className={classNames(styles.sidebarContainer)}
+      className={styles.sidebarContainer}
       style={containerStyle}
+      aria-label={translate('MainNavigation')}
     >
+      {isSmallScreen ? (
+        <div className={styles.sidebarHeader}>
+          <div className={styles.logoContainer}>
+            <Link className={styles.logoLink} to="/">
+              <img
+                className={styles.logo}
+                src={`${window.Whisparr.urlBase}/Content/Images/logo.png`}
+                alt="Whisparr Logo"
+              />
+            </Link>
+          </div>
+
+          <IconButton
+            className={styles.sidebarCloseButton}
+            name={icons.CLOSE}
+            aria-label={translate('Close')}
+            onPress={handleSidebarClosePress}
+          />
+        </div>
+      ) : null}
+
       <ScrollerComponent
         className={styles.sidebar}
         scrollDirection={VERTICAL}
-        style={sidebarStyle}
         autoHide={true}
         autoScroll={false}
       >
@@ -582,7 +597,7 @@ function PageSidebar({ isSidebarVisible, isSmallScreen }: PageSidebarProps) {
 
         <Messages />
       </ScrollerComponent>
-    </div>
+    </nav>
   );
 }
 

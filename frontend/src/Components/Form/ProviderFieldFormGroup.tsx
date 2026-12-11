@@ -5,6 +5,7 @@ import FormLabel from 'Components/Form/FormLabel';
 import { FieldSelectOption } from 'typings/Field';
 import { InputChanged } from 'typings/inputs';
 import { Failure } from 'typings/pending';
+import { ApiError } from 'Utilities/Fetch/fetchJson';
 
 interface ProviderFieldFormGroupProps<T> {
   advancedSettings: boolean;
@@ -21,6 +22,9 @@ interface ProviderFieldFormGroupProps<T> {
   isDisabled?: boolean;
   provider?: string;
   providerData?: object;
+  // Forwarded to the inputs that talk to the API on their own -- an OAuth
+  // field reports a failed authorization back to the form through this.
+  onSaveError?: (error: ApiError | null) => void;
   pending: boolean;
   errors: Failure[];
   warnings: Failure[];
@@ -73,6 +77,7 @@ function ProviderFieldFormGroup<T>({
         if (selectOptionsProviderAction) {
           return 'dynamicSelect';
         }
+
         return 'select';
       case 'movieTag':
         return 'movieTag';

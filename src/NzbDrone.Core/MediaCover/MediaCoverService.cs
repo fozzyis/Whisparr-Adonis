@@ -1,16 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
 using NLog;
-using NzbDrone.Common;
+using NzbDrone.Common.Cache;
 using NzbDrone.Common.Disk;
 using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Common.Http;
 using NzbDrone.Core.Configuration;
+using NzbDrone.Core.Lifecycle;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Movies;
 using NzbDrone.Core.Movies.Events;
@@ -23,22 +25,18 @@ namespace NzbDrone.Core.MediaCover
 {
     public interface IMapCoversToLocal
     {
-        Dictionary<string, FileInfo> GetMovieCoverFileInfos();
-        Dictionary<string, FileInfo> GetPerformerCoverFileInfos();
-        Dictionary<string, FileInfo> GetStudioCoverFileInfos();
-        void ConvertToLocalUrls(int movieId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null);
-        void ConvertToLocalPerformerUrls(int performerId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null);
-        void ConvertToLocalStudioUrls(int studioId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null);
-        void ConvertToLocalUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos);
-        void ConvertToLocalPerformerUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos);
-        void ConvertToLocalStudioUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos);
+        void ConvertToLocalUrls(int movieId, IEnumerable<MediaCover> covers, DateTime? added = null);
+        void ConvertToLocalPerformerUrls(int performerId, IEnumerable<MediaCover> covers, DateTime? added = null);
+        void ConvertToLocalStudioUrls(int studioId, IEnumerable<MediaCover> covers, DateTime? added = null);
         string GetMovieCoverPath(int movieId, MediaCoverTypes coverType, int? height = null);
         string GetPerformerCoverPath(int performerId, MediaCoverTypes coverType, int? height = null);
         string GetStudioCoverPath(int studioId, MediaCoverTypes coverType, int? height = null);
     }
 
     public class MediaCoverService :
-        IHandleAsync<MovieUpdatedEvent>,
+        IHandle<MovieUpdatedEvent>,
+        IHandle<ApplicationStartedEvent>,
+        IHandle<ApplicationShutdownRequested>,
         IHandleAsync<PerformerUpdatedEvent>,
         IHandleAsync<StudioUpdatedEvent>,
         IHandleAsync<MoviesDeletedEvent>,
@@ -46,6 +44,19 @@ namespace NzbDrone.Core.MediaCover
         IHandleAsync<StudiosDeletedEvent>,
         IMapCoversToLocal
     {
+        internal const int MovieCoverQueueCapacity = 100;
+
+        private const string DefaultStudioCoverExtension = ".jpg";
+        private const string CoverDownloadFailedMessage = "Couldn't download media cover for {0}.";
+
+        // Covers are downloaded asynchronously after the item is added, so for a while the URL we
+        // hand out points at a file that is not on disk yet. Only newly added items are checked;
+        // after this window the cover is assumed present rather than paying a stat per request.
+        private static readonly TimeSpan CoverExistsCheckWindow = TimeSpan.FromDays(1);
+
+        // Resizing is CPU bound, so limit the number of concurrent resizing tasks
+        private static SemaphoreSlim _semaphore = new SemaphoreSlim((int)Math.Ceiling(Environment.ProcessorCount / 2.0));
+
         private readonly IMediaCoverProxy _mediaCoverProxy;
         private readonly IImageResizer _resizer;
         private readonly IHttpClient _httpClient;
@@ -55,11 +66,31 @@ namespace NzbDrone.Core.MediaCover
         private readonly IEventAggregator _eventAggregator;
         private readonly Logger _logger;
 
+        private readonly object _movieCoverQueueLock;
+        private readonly Queue<int> _movieCoverQueue;
+        private readonly Dictionary<int, PendingMovieCover> _pendingMovieCovers;
+
+        // Retain admitted sequence high-water marks while needed to reject older producers.
+        // Movie deletion purges idle marks and keeps only temporary tombstones for
+        // producers or workers that entered before the deletion event.
+        private readonly Dictionary<int, long> _movieCoverHighWaterSequences;
+        private readonly Dictionary<int, int> _movieCoverProducerCounts;
+        private readonly Dictionary<int, int> _activeMovieCoverWorkerCounts;
+        private readonly HashSet<int> _deletedMovieCoversWithActiveWork;
+        private readonly SemaphoreSlim _queuedMovieCovers;
+        private readonly SemaphoreSlim _movieCoverQueueSlots;
+        private readonly int _movieCoverWorkerCount;
+        private readonly List<Thread> _movieCoverWorkers;
+
+        private readonly ICached<bool> _coverExistsCache;
         private readonly string _coverRootFolder;
 
-        // ImageSharp is slow on ARM (no hardware acceleration on mono yet)
-        // So limit the number of concurrent resizing tasks
-        private static SemaphoreSlim _semaphore = new SemaphoreSlim((int)Math.Ceiling(Environment.ProcessorCount / 2.0));
+        private readonly CancellationTokenSource _movieCoverIntakeCancellation;
+
+        private TimeSpan _movieCoverShutdownTimeout = TimeSpan.FromSeconds(5);
+        private MovieCoverLifecycleState _movieCoverLifecycleState;
+        private long _movieCoverSequence;
+        private int _movieCoverBlockedProducerCount;
 
         public MediaCoverService(IMediaCoverProxy mediaCoverProxy,
                                  IImageResizer resizer,
@@ -69,6 +100,7 @@ namespace NzbDrone.Core.MediaCover
                                  ICoverExistsSpecification coverExistsSpecification,
                                  IConfigFileProvider configFileProvider,
                                  IEventAggregator eventAggregator,
+                                 ICacheManager cacheManager,
                                  Logger logger)
         {
             _mediaCoverProxy = mediaCoverProxy;
@@ -80,217 +112,463 @@ namespace NzbDrone.Core.MediaCover
             _eventAggregator = eventAggregator;
             _logger = logger;
 
+            _coverExistsCache = cacheManager.GetCache<bool>(GetType(), "coverExists");
             _coverRootFolder = appFolderInfo.GetMediaCoverPath();
+
+            _movieCoverWorkerCount = MovieCoverWorkerCount;
+            _movieCoverQueueLock = new object();
+            _movieCoverQueue = new Queue<int>();
+            _pendingMovieCovers = new Dictionary<int, PendingMovieCover>();
+            _movieCoverHighWaterSequences = new Dictionary<int, long>();
+            _movieCoverProducerCounts = new Dictionary<int, int>();
+            _activeMovieCoverWorkerCounts = new Dictionary<int, int>();
+            _deletedMovieCoversWithActiveWork = new HashSet<int>();
+            _queuedMovieCovers = new SemaphoreSlim(0);
+            _movieCoverQueueSlots = new SemaphoreSlim(MovieCoverQueueCapacity, MovieCoverQueueCapacity);
+            _movieCoverWorkers = new List<Thread>();
+            _movieCoverIntakeCancellation = new CancellationTokenSource();
+            MovieCoverQueueTest = new MovieCoverQueueTestSeam(this);
         }
+
+        private enum MovieCoverLifecycleState
+        {
+            NotStarted,
+            Running,
+            Stopping,
+            Stopped
+        }
+
+        internal static int MovieCoverWorkerCount => (int)Math.Ceiling(Environment.ProcessorCount / 2.0);
+
+        internal MovieCoverQueueTestSeam MovieCoverQueueTest { get; }
 
         public string GetMovieCoverPath(int movieId, MediaCoverTypes coverType, int? height = null)
         {
             var heightSuffix = height.HasValue ? "-" + height.ToString() : "";
 
-            return Path.Combine(GetMovieCoverPath(movieId), coverType.ToString().ToLower() + heightSuffix + GetExtension(coverType));
+            return Path.Combine(GetMovieCoverPath(movieId), coverType.ToString().ToLowerInvariant() + heightSuffix + GetExtension(coverType));
         }
 
         public string GetPerformerCoverPath(int performerId, MediaCoverTypes coverType, int? height = null)
         {
             var heightSuffix = height.HasValue ? "-" + height.ToString() : "";
 
-            return Path.Combine(GetPerformerCoverPath(performerId), coverType.ToString().ToLower() + heightSuffix + GetExtension(coverType));
+            return Path.Combine(GetPerformerCoverPath(performerId), coverType.ToString().ToLowerInvariant() + heightSuffix + GetExtension(coverType));
         }
 
         public string GetStudioCoverPath(int studioId, MediaCoverTypes coverType, int? height = null)
         {
             var heightSuffix = height.HasValue ? "-" + height.ToString() : "";
 
-            return Path.Combine(GetStudioCoverPath(studioId), coverType.ToString().ToLower() + heightSuffix + GetExtension(coverType));
+            return Path.Combine(GetStudioCoverPath(studioId), coverType.ToString().ToLowerInvariant() + heightSuffix + GetExtension(coverType));
         }
 
-        public Dictionary<string, FileInfo> GetMovieCoverFileInfos()
-        {
-            return GetCoverFileInfos("movie");
-        }
-
-        public Dictionary<string, FileInfo> GetPerformerCoverFileInfos()
-        {
-            return GetCoverFileInfos("performer");
-        }
-
-        public Dictionary<string, FileInfo> GetStudioCoverFileInfos()
-        {
-            return GetCoverFileInfos("studio");
-        }
-
-        public void ConvertToLocalUrls(int movieId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null)
+        public void ConvertToLocalUrls(int movieId, IEnumerable<MediaCover> covers, DateTime? added = null)
         {
             if (movieId == 0)
             {
-                // Movie isn't in Whisparr yet, map via a proxy to circument referrer issues
+                // Movie isn't in Whisparr yet, map via a proxy to circumvent referrer issues
                 foreach (var mediaCover in covers)
                 {
                     mediaCover.Url = _mediaCoverProxy.RegisterUrl(mediaCover.RemoteUrl);
                 }
+
+                return;
             }
-            else
+
+            var checkExists = IsRecentlyAdded(added);
+
+            foreach (var mediaCover in covers)
             {
-                foreach (var mediaCover in covers)
+                if (mediaCover.CoverType == MediaCoverTypes.Unknown)
                 {
-                    if (mediaCover.CoverType == MediaCoverTypes.Unknown)
-                    {
-                        continue;
-                    }
-
-                    var filePath = GetMovieCoverPath(movieId, mediaCover.CoverType);
-
-                    mediaCover.Url = _configFileProvider.UrlBase + @"/MediaCover/movie/" + movieId + "/" + mediaCover.CoverType.ToString().ToLower() + GetExtension(mediaCover.CoverType);
-
-                    FileInfo file;
-                    var fileExists = false;
-                    if (fileInfos != null)
-                    {
-                        fileExists = fileInfos.TryGetValue(filePath, out file);
-                    }
-                    else
-                    {
-                        file = _diskProvider.GetFileInfo(filePath);
-                        fileExists = file.Exists;
-                    }
-
-                    if (fileExists)
-                    {
-                        var lastWrite = file.LastWriteTimeUtc;
-                        mediaCover.Url += "?lastWrite=" + lastWrite.Ticks;
-                    }
+                    continue;
                 }
+
+                mediaCover.Url = $"{_configFileProvider.UrlBase}/MediaCover/movie/{movieId}/{mediaCover.CoverType.ToString().ToLowerInvariant()}{GetExtension(mediaCover.CoverType)}";
+
+                AppendCacheBuster(mediaCover, checkExists ? GetMovieCoverPath(movieId, mediaCover.CoverType) : null);
             }
         }
 
-        public void ConvertToLocalPerformerUrls(int performerId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null)
+        public void ConvertToLocalPerformerUrls(int performerId, IEnumerable<MediaCover> covers, DateTime? added = null)
         {
             if (performerId == 0)
             {
-                // Movie isn't in Whisparr yet, map via a proxy to circument referrer issues
+                // Performer isn't in Whisparr yet, map via a proxy to circumvent referrer issues
                 foreach (var mediaCover in covers)
                 {
                     mediaCover.Url = _mediaCoverProxy.RegisterUrl(mediaCover.RemoteUrl);
                 }
+
+                return;
             }
-            else
+
+            var checkExists = IsRecentlyAdded(added);
+
+            foreach (var mediaCover in covers)
             {
-                foreach (var mediaCover in covers)
+                if (mediaCover.CoverType == MediaCoverTypes.Unknown)
                 {
-                    if (mediaCover.CoverType == MediaCoverTypes.Unknown)
-                    {
-                        continue;
-                    }
-
-                    var filePath = GetPerformerCoverPath(performerId, mediaCover.CoverType);
-
-                    mediaCover.Url = _configFileProvider.UrlBase + @"/MediaCover/performer/" + performerId + "/" + mediaCover.CoverType.ToString().ToLower() + GetExtension(mediaCover.CoverType);
-
-                    FileInfo file;
-                    var fileExists = false;
-                    if (fileInfos != null)
-                    {
-                        fileExists = fileInfos.TryGetValue(filePath, out file);
-                    }
-                    else
-                    {
-                        file = _diskProvider.GetFileInfo(filePath);
-                        fileExists = file.Exists;
-                    }
-
-                    if (fileExists)
-                    {
-                        var lastWrite = file.LastWriteTimeUtc;
-                        mediaCover.Url += "?lastWrite=" + lastWrite.Ticks;
-                    }
+                    continue;
                 }
+
+                mediaCover.Url = $"{_configFileProvider.UrlBase}/MediaCover/performer/{performerId}/{mediaCover.CoverType.ToString().ToLowerInvariant()}{GetExtension(mediaCover.CoverType)}";
+
+                AppendCacheBuster(mediaCover, checkExists ? GetPerformerCoverPath(performerId, mediaCover.CoverType) : null);
             }
         }
 
-        public void ConvertToLocalStudioUrls(int studioId, IEnumerable<MediaCover> covers, Dictionary<string, FileInfo> fileInfos = null)
+        public void ConvertToLocalStudioUrls(int studioId, IEnumerable<MediaCover> covers, DateTime? added = null)
         {
             if (studioId == 0)
             {
-                // Movie isn't in Whisparr yet, map via a proxy to circument referrer issues
+                // Studio isn't in Whisparr yet, map via a proxy to circumvent referrer issues
                 foreach (var mediaCover in covers)
                 {
                     mediaCover.Url = _mediaCoverProxy.RegisterUrl(mediaCover.RemoteUrl);
                 }
+
+                return;
             }
-            else
+
+            // Studio covers are written with an extension taken from the download's Content-Type
+            // rather than from the cover type, so the folder has to be read to find out which.
+            var extension = GetStudioCoverExtension(studioId);
+            var checkExists = IsRecentlyAdded(added);
+
+            foreach (var mediaCover in covers)
             {
-                foreach (var mediaCover in covers)
+                if (mediaCover.CoverType == MediaCoverTypes.Unknown)
                 {
-                    if (mediaCover.CoverType == MediaCoverTypes.Unknown)
+                    continue;
+                }
+
+                mediaCover.Url = $"{_configFileProvider.UrlBase}/MediaCover/studio/{studioId}/{mediaCover.CoverType.ToString().ToLowerInvariant()}{extension}";
+
+                AppendCacheBuster(mediaCover, checkExists ? Path.Combine(GetStudioCoverPath(studioId), mediaCover.CoverType.ToString().ToLowerInvariant() + extension) : null);
+            }
+        }
+
+        public void Handle(MovieUpdatedEvent message)
+        {
+            var sequence = Interlocked.Increment(ref _movieCoverSequence);
+            CancellationToken intakeCancellation;
+
+            lock (_movieCoverQueueLock)
+            {
+                if (_movieCoverLifecycleState != MovieCoverLifecycleState.Running)
+                {
+                    _logger.Debug("Ignoring movie cover update for {0} because the media cover queue is stopping", message.Movie.Id);
+                    return;
+                }
+
+                if (_deletedMovieCoversWithActiveWork.Contains(message.Movie.Id))
+                {
+                    return;
+                }
+
+                if (_movieCoverHighWaterSequences.TryGetValue(message.Movie.Id, out var highWaterSequence) && sequence <= highWaterSequence)
+                {
+                    return;
+                }
+
+                if (_pendingMovieCovers.TryGetValue(message.Movie.Id, out var pending))
+                {
+                    if (sequence > pending.Sequence)
                     {
-                        continue;
+                        _pendingMovieCovers[message.Movie.Id] = new PendingMovieCover(message.Movie, sequence);
+                        _movieCoverHighWaterSequences[message.Movie.Id] = sequence;
                     }
 
-                    var filePath = GetStudioCoverPath(studioId);
-                    var extension = GetExtension(mediaCover.CoverType);
+                    return;
+                }
 
-                    // get files in studio folder
-                    var pathExists = _diskProvider.FolderExists(filePath);
-                    if (!pathExists)
+                _movieCoverHighWaterSequences[message.Movie.Id] = sequence;
+                _movieCoverProducerCounts[message.Movie.Id] = _movieCoverProducerCounts.GetValueOrDefault(message.Movie.Id) + 1;
+                intakeCancellation = _movieCoverIntakeCancellation.Token;
+            }
+
+            try
+            {
+                Interlocked.Increment(ref _movieCoverBlockedProducerCount);
+
+                try
+                {
+                    _movieCoverQueueSlots.Wait(intakeCancellation);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _movieCoverBlockedProducerCount);
+                }
+
+                MovieCoverQueueTest.InvokeSlotAcquired(message.Movie, sequence);
+
+                lock (_movieCoverQueueLock)
+                {
+                    if (_movieCoverLifecycleState != MovieCoverLifecycleState.Running)
                     {
-                        _logger.Trace("Studio folder didn't exist, creating {0}", filePath);
-                        _diskProvider.CreateFolder(filePath);
+                        _movieCoverQueueSlots.Release();
+                        return;
                     }
 
-                    var files = _diskProvider.GetFiles(filePath, false);
-                    if (files.Any())
+                    if (_movieCoverHighWaterSequences.TryGetValue(message.Movie.Id, out var highWaterSequence) && sequence < highWaterSequence)
                     {
-                        var info = _diskProvider.GetFileInfo(files.First());
-                        extension = info.Extension;
+                        _movieCoverQueueSlots.Release();
+                        return;
                     }
 
-                    mediaCover.Url = _configFileProvider.UrlBase + @"/MediaCover/studio/" + studioId + "/" + mediaCover.CoverType.ToString().ToLower() + extension;
-
-                    FileInfo file;
-                    var fileExists = false;
-                    var testPath = Path.Join(filePath, mediaCover.CoverType.ToString() + extension);
-                    if (fileInfos != null)
+                    if (_pendingMovieCovers.TryGetValue(message.Movie.Id, out var pending))
                     {
-                        fileExists = fileInfos.TryGetValue(testPath, out file);
+                        if (sequence > pending.Sequence)
+                        {
+                            _pendingMovieCovers[message.Movie.Id] = new PendingMovieCover(message.Movie, sequence);
+                            _movieCoverHighWaterSequences[message.Movie.Id] = sequence;
+                        }
+
+                        _movieCoverQueueSlots.Release();
+                        return;
+                    }
+
+                    _pendingMovieCovers.Add(message.Movie.Id, new PendingMovieCover(message.Movie, sequence));
+                    _movieCoverHighWaterSequences[message.Movie.Id] = sequence;
+                    _movieCoverQueue.Enqueue(message.Movie.Id);
+                    _queuedMovieCovers.Release();
+                }
+            }
+            finally
+            {
+                lock (_movieCoverQueueLock)
+                {
+                    var producerCount = _movieCoverProducerCounts[message.Movie.Id] - 1;
+                    if (producerCount == 0)
+                    {
+                        _movieCoverProducerCounts.Remove(message.Movie.Id);
+
+                        if (!_activeMovieCoverWorkerCounts.ContainsKey(message.Movie.Id) &&
+                            _deletedMovieCoversWithActiveWork.Contains(message.Movie.Id))
+                        {
+                            ClearDeletedMovieCoverState(message.Movie.Id);
+                        }
                     }
                     else
                     {
-                        file = _diskProvider.GetFileInfo(testPath);
-                        fileExists = file.Exists;
-                    }
-
-                    if (fileExists)
-                    {
-                        var lastWrite = file.LastWriteTimeUtc;
-                        _logger.Trace("Studio cover already exists, last write time {0}", lastWrite);
-                        mediaCover.Url += "?lastWrite=" + lastWrite.Ticks;
+                        _movieCoverProducerCounts[message.Movie.Id] = producerCount;
                     }
                 }
             }
         }
 
-        public void ConvertToLocalUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos)
+        public void Handle(ApplicationStartedEvent message)
         {
-            foreach (var movie in items)
+            lock (_movieCoverQueueLock)
             {
-                ConvertToLocalUrls(movie.Item1, movie.Item2, coverFileInfos);
+                if (_movieCoverLifecycleState != MovieCoverLifecycleState.NotStarted)
+                {
+                    return;
+                }
+
+                _movieCoverLifecycleState = MovieCoverLifecycleState.Running;
+
+                _logger.Info("Starting {0} media cover workers with a queue capacity of {1}", _movieCoverWorkerCount, MovieCoverQueueCapacity);
+
+                for (var i = 0; i < _movieCoverWorkerCount; i++)
+                {
+                    var thread = new Thread(ProcessMovieCoverQueue)
+                    {
+                        IsBackground = true,
+                        Name = $"MediaCover-{i + 1}"
+                    };
+
+                    _movieCoverWorkers.Add(thread);
+                    thread.Start();
+                }
             }
         }
 
-        public void ConvertToLocalPerformerUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos)
+        public void Handle(ApplicationShutdownRequested message)
         {
-            foreach (var movie in items)
+            Thread[] workers;
+            int abandonedMovieCovers;
+
+            lock (_movieCoverQueueLock)
             {
-                ConvertToLocalPerformerUrls(movie.Item1, movie.Item2, coverFileInfos);
+                if (_movieCoverLifecycleState != MovieCoverLifecycleState.Running)
+                {
+                    return;
+                }
+
+                _movieCoverLifecycleState = MovieCoverLifecycleState.Stopping;
+                _movieCoverIntakeCancellation.Cancel();
+                _movieCoverIntakeCancellation.Dispose();
+                workers = _movieCoverWorkers.ToArray();
+                abandonedMovieCovers = _pendingMovieCovers.Count;
+                _movieCoverQueue.Clear();
+                _pendingMovieCovers.Clear();
+                _movieCoverHighWaterSequences.Clear();
+            }
+
+            if (abandonedMovieCovers > 0)
+            {
+                _movieCoverQueueSlots.Release(abandonedMovieCovers);
+            }
+
+            _queuedMovieCovers.Release(workers.Length);
+
+            var shutdownTimer = Stopwatch.StartNew();
+            var allWorkersStopped = true;
+
+            foreach (var worker in workers)
+            {
+                var remaining = _movieCoverShutdownTimeout - shutdownTimer.Elapsed;
+
+                if (remaining <= TimeSpan.Zero || !worker.Join(remaining))
+                {
+                    allWorkersStopped = false;
+                    break;
+                }
+            }
+
+            if (allWorkersStopped)
+            {
+                lock (_movieCoverQueueLock)
+                {
+                    _movieCoverWorkers.Clear();
+                    _movieCoverLifecycleState = MovieCoverLifecycleState.Stopped;
+                }
+            }
+            else
+            {
+                lock (_movieCoverQueueLock)
+                {
+                    ReconcileShutdown();
+                }
+
+                _logger.Warn("Media cover shutdown deadline elapsed with {0} worker(s) still running", workers.Count(v => v.IsAlive));
             }
         }
 
-        public void ConvertToLocalStudioUrls(IEnumerable<Tuple<int, IEnumerable<MediaCover>>> items, Dictionary<string, FileInfo> coverFileInfos)
+        public void HandleAsync(MovieUpdatedEvent message)
         {
-            foreach (var movie in items)
+            var updated = EnsureCovers(message.Movie);
+            _eventAggregator.PublishEvent(new MediaCoversUpdatedEvent(message.Movie, updated));
+        }
+
+        public void HandleAsync(PerformerUpdatedEvent message)
+        {
+            // Hidden performers keep no artwork, so hiding one also clears what was already downloaded
+            if (message.Performer.Visibility == PerformerVisibility.Hidden)
             {
-                ConvertToLocalStudioUrls(movie.Item1, movie.Item2, coverFileInfos);
+                DeletePerformerCovers(message.Performer);
+
+                return;
             }
+
+            _ = EnsureCovers(message.Performer);
+        }
+
+        public void HandleAsync(StudioUpdatedEvent message)
+        {
+            _ = EnsureCovers(message.Studio);
+        }
+
+        public void HandleAsync(MoviesDeletedEvent message)
+        {
+            PurgeDeletedMovieCovers(message.Movies.Select(movie => movie.Id).ToHashSet());
+
+            foreach (var movie in message.Movies)
+            {
+                RemoveCoverExistsCache(movie.MovieMetadata.Value.Images, coverType => GetMovieCoverPath(movie.Id, coverType));
+
+                DeleteMovieCoverFolder(movie.Id);
+            }
+        }
+
+        public void HandleAsync(PerformersDeletedEvent message)
+        {
+            foreach (var performer in message.Performers)
+            {
+                DeletePerformerCovers(performer);
+            }
+        }
+
+        public void HandleAsync(StudiosDeletedEvent message)
+        {
+            foreach (var studio in message.Studios)
+            {
+                var path = GetStudioCoverPath(studio.Id);
+                if (_diskProvider.FolderExists(path))
+                {
+                    _diskProvider.DeleteFolder(path, true);
+                }
+            }
+        }
+
+        private static string GetExtension(MediaCoverTypes coverType)
+        {
+            return coverType switch
+            {
+                MediaCoverTypes.Clearlogo => ".png",
+                _ => ".jpg"
+            };
+        }
+
+        private static bool IsRecentlyAdded(DateTime? added)
+        {
+            return added > DateTime.UtcNow - CoverExistsCheckWindow;
+        }
+
+        // Keyed on the remote URL rather than the file's modification time: our metadata sources
+        // address images by content (a StashDB image UUID, a TPDB content hash), so the URL changes
+        // when and only when the image does. A modification time changes whenever the file is
+        // rewritten with identical bytes, and does not change until the local file catches up.
+        // A null existsCheckPath skips the check: either the item is past the window, or the caller
+        // could not tell us when it was added.
+        private void AppendCacheBuster(MediaCover mediaCover, string existsCheckPath)
+        {
+            if (mediaCover.RemoteUrl.IsNullOrWhiteSpace())
+            {
+                return;
+            }
+
+            // Without the cover on disk the request 404s, and a hashed URL is cacheable, so the
+            // browser would hold onto that 404 until the remote URL itself changed.
+            if (existsCheckPath != null && !CoverExists(existsCheckPath))
+            {
+                return;
+            }
+
+            mediaCover.Url += "?h=" + mediaCover.RemoteUrl.SHA256Hash()[..20];
+        }
+
+        private bool CoverExists(string filePath)
+        {
+            return _coverExistsCache.Get(filePath, () => _diskProvider.FileExists(filePath));
+        }
+
+        private void RemoveCoverExistsCache(IEnumerable<MediaCover> covers, Func<MediaCoverTypes, string> pathFor)
+        {
+            foreach (var cover in covers ?? Enumerable.Empty<MediaCover>())
+            {
+                _coverExistsCache.Remove(pathFor(cover.CoverType));
+            }
+        }
+
+        private string GetStudioCoverExtension(int studioId)
+        {
+            var folder = GetStudioCoverPath(studioId);
+
+            if (!_diskProvider.FolderExists(folder))
+            {
+                return DefaultStudioCoverExtension;
+            }
+
+            var file = _diskProvider.GetFiles(folder, false).FirstOrDefault();
+            return file != null ? _diskProvider.GetFileInfo(file).Extension : DefaultStudioCoverExtension;
         }
 
         private string GetMovieCoverPath(int movieId)
@@ -331,19 +609,27 @@ namespace NzbDrone.Core.MediaCover
                     {
                         DownloadCover(movie, cover);
                         updated = true;
+
+                        // Only on the pass that downloads. Upstream seeds on every pass inside the
+                        // window, which puts a Cached.Set (and its argument-name Ensure) in the
+                        // worker loop for every cover of every recently added item.
+                        if (IsRecentlyAdded(movie.Added))
+                        {
+                            _coverExistsCache.Set(fileName, true);
+                        }
                     }
                 }
                 catch (HttpException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", movie, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, movie);
                 }
                 catch (WebException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", movie, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, movie);
                 }
                 catch (Exception e)
                 {
-                    _logger.Error(e, "Couldn't download media cover for {0}", movie);
+                    _logger.Error(e, CoverDownloadFailedMessage, movie);
                 }
 
                 toResize.Add(Tuple.Create(cover, alreadyExists));
@@ -351,7 +637,7 @@ namespace NzbDrone.Core.MediaCover
 
             try
             {
-                _semaphore.Wait();
+                _semaphore.Wait(CancellationToken.None);
 
                 foreach (var tuple in toResize)
                 {
@@ -393,15 +679,15 @@ namespace NzbDrone.Core.MediaCover
                 }
                 catch (HttpException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", studio, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, studio);
                 }
                 catch (WebException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", studio, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, studio);
                 }
                 catch (Exception e)
                 {
-                    _logger.Error(e, "Couldn't download media cover for {0}", studio);
+                    _logger.Error(e, CoverDownloadFailedMessage, studio);
                 }
 
                 toResize.Add(Tuple.Create(cover, alreadyExists));
@@ -409,7 +695,7 @@ namespace NzbDrone.Core.MediaCover
 
             try
             {
-                _semaphore.Wait();
+                _semaphore.Wait(CancellationToken.None);
 
                 foreach (var tuple in toResize)
                 {
@@ -447,19 +733,24 @@ namespace NzbDrone.Core.MediaCover
                     {
                         DownloadCover(performer, cover);
                         updated = true;
+
+                        if (IsRecentlyAdded(performer.Added))
+                        {
+                            _coverExistsCache.Set(fileName, true);
+                        }
                     }
                 }
                 catch (HttpException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", performer, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, performer);
                 }
                 catch (WebException e)
                 {
-                    _logger.Warn("Couldn't download media cover for {0}. {1}", performer, e.Message);
+                    _logger.Warn(e, CoverDownloadFailedMessage, performer);
                 }
                 catch (Exception e)
                 {
-                    _logger.Error(e, "Couldn't download media cover for {0}", performer);
+                    _logger.Error(e, CoverDownloadFailedMessage, performer);
                 }
 
                 toResize.Add(Tuple.Create(cover, alreadyExists));
@@ -467,7 +758,7 @@ namespace NzbDrone.Core.MediaCover
 
             try
             {
-                _semaphore.Wait();
+                _semaphore.Wait(CancellationToken.None);
 
                 foreach (var tuple in toResize)
                 {
@@ -488,6 +779,7 @@ namespace NzbDrone.Core.MediaCover
 
             _logger.Trace("Downloading {0} for {1} {2}", cover.CoverType, movie.ToString(), cover.RemoteUrl);
             _httpClient.DownloadFile(cover.RemoteUrl, fileName);
+            _coverExistsSpecification.RecordSource(cover.RemoteUrl, fileName);
         }
 
         private void DownloadCover(Performer performer, MediaCover cover)
@@ -496,6 +788,7 @@ namespace NzbDrone.Core.MediaCover
 
             _logger.Trace("Downloading {0} for {1} {2}", cover.CoverType, performer.ToString(), cover.RemoteUrl);
             _httpClient.DownloadFile(cover.RemoteUrl, fileName);
+            _coverExistsSpecification.RecordSource(cover.RemoteUrl, fileName);
         }
 
         private void DownloadCover(Studio studio, MediaCover cover)
@@ -511,7 +804,7 @@ namespace NzbDrone.Core.MediaCover
                 _ => ".png",
             };
             var filePath = GetStudioCoverPath(studio.Id);
-            filePath = Path.Join(filePath, cover.CoverType.ToString().ToLower() + extension);
+            filePath = Path.Join(filePath, cover.CoverType.ToString().ToLowerInvariant() + extension);
             var fileInfo = _diskProvider.GetFileInfo(filePath);
             if (fileInfo.Directory != null && !fileInfo.Directory.Exists)
             {
@@ -520,21 +813,7 @@ namespace NzbDrone.Core.MediaCover
 
             _logger.Trace("Writing studio cover to {0}", filePath);
             File.WriteAllBytes(filePath, imageResponse.ResponseData);
-        }
-
-        private bool RemoteUrlHasExtension(MediaCover cover)
-        {
-            var url = cover.RemoteUrl.Split('?')[0]; // ignore URL params
-            url = url.Split('/').Last();
-            var extension = url.Contains('.') ? url.Substring(url.LastIndexOf('.')) : "";
-            if (extension.Length > 0)
-            {
-                return true;
-            }
-            else
-            {
-                return false;
-            }
+            _coverExistsSpecification.RecordSource(cover.RemoteUrl, filePath);
         }
 
         private void EnsureResizedCovers(Movie movie, MediaCover cover, bool forceResize)
@@ -574,9 +853,9 @@ namespace NzbDrone.Core.MediaCover
                     {
                         _resizer.Resize(mainFileName, resizeFileName, height);
                     }
-                    catch
+                    catch (Exception e)
                     {
-                        _logger.Debug("Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, movie);
+                        _logger.Debug(e, "Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, movie);
                     }
                 }
             }
@@ -619,9 +898,9 @@ namespace NzbDrone.Core.MediaCover
                     {
                         _resizer.Resize(mainFileName, resizeFileName, height);
                     }
-                    catch
+                    catch (Exception e)
                     {
-                        _logger.Debug("Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, studio);
+                        _logger.Debug(e, "Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, studio);
                     }
                 }
             }
@@ -664,86 +943,281 @@ namespace NzbDrone.Core.MediaCover
                     {
                         _resizer.Resize(mainFileName, resizeFileName, height);
                     }
-                    catch
+                    catch (Exception e)
                     {
-                        _logger.Debug("Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, performer);
+                        _logger.Debug(e, "Couldn't resize media cover {0}-{1} for {2}, using full size image instead.", cover.CoverType, height, performer);
                     }
                 }
             }
         }
 
-        private string GetExtension(MediaCoverTypes coverType)
+        private void ProcessMovieCoverQueue()
         {
-            return coverType switch
+            try
             {
-                MediaCoverTypes.Clearlogo => ".png",
-                _ => ".jpg"
-            };
-        }
-
-        private Dictionary<string, FileInfo> GetCoverFileInfos(string subFolder)
-        {
-            if (!_diskProvider.FolderExists(Path.Combine(_coverRootFolder, subFolder)))
-            {
-                return new Dictionary<string, FileInfo>();
-            }
-
-            return _diskProvider
-                    .GetFileInfos(Path.Combine(_coverRootFolder, subFolder), true)
-                    .ToDictionary(x => x.FullName, PathEqualityComparer.Instance);
-        }
-
-        public void HandleAsync(MovieUpdatedEvent message)
-        {
-            var updated = EnsureCovers(message.Movie);
-
-            _eventAggregator.PublishEvent(new MediaCoversUpdatedEvent(message.Movie, updated));
-        }
-
-        public void HandleAsync(PerformerUpdatedEvent message)
-        {
-            var updated = EnsureCovers(message.Performer);
-        }
-
-        public void HandleAsync(StudioUpdatedEvent message)
-        {
-            var updated = EnsureCovers(message.Studio);
-        }
-
-        public void HandleAsync(MoviesDeletedEvent message)
-        {
-            foreach (var movie in message.Movies)
-            {
-                var path = GetMovieCoverPath(movie.Id);
-                if (_diskProvider.FolderExists(path))
+                while (true)
                 {
-                    _diskProvider.DeleteFolder(path, true);
+                    _queuedMovieCovers.Wait(CancellationToken.None);
+
+                    int movieId;
+                    Movie movie;
+
+                    lock (_movieCoverQueueLock)
+                    {
+                        if (_movieCoverQueue.Count == 0)
+                        {
+                            if (_movieCoverLifecycleState != MovieCoverLifecycleState.Running)
+                            {
+                                return;
+                            }
+
+                            continue;
+                        }
+
+                        movieId = _movieCoverQueue.Dequeue();
+                        movie = _pendingMovieCovers[movieId].Movie;
+                        _pendingMovieCovers.Remove(movieId);
+                        _activeMovieCoverWorkerCounts[movieId] = _activeMovieCoverWorkerCounts.GetValueOrDefault(movieId) + 1;
+                        _movieCoverQueueSlots.Release();
+                    }
+
+                    try
+                    {
+                        HandleAsync(new MovieUpdatedEvent(movie));
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Error(ex, "Error processing media covers for movie {0}", movie.Id);
+                    }
+                    finally
+                    {
+                        CompleteMovieCoverProcessing(movieId);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Error(ex, "Unknown error in media cover processing thread");
+            }
+            finally
+            {
+                lock (_movieCoverQueueLock)
+                {
+                    ReconcileShutdown(Thread.CurrentThread);
                 }
             }
         }
 
-        public void HandleAsync(PerformersDeletedEvent message)
+        private void CompleteMovieCoverProcessing(int movieId)
         {
-            foreach (var performer in message.Performers)
+            bool deleteRecreatedCovers;
+
+            lock (_movieCoverQueueLock)
             {
-                var path = GetPerformerCoverPath(performer.Id);
-                if (_diskProvider.FolderExists(path))
+                var workerCount = _activeMovieCoverWorkerCounts[movieId] - 1;
+                if (workerCount == 0)
                 {
-                    _diskProvider.DeleteFolder(path, true);
+                    _activeMovieCoverWorkerCounts.Remove(movieId);
+                }
+                else
+                {
+                    _activeMovieCoverWorkerCounts[movieId] = workerCount;
+                }
+
+                deleteRecreatedCovers = _deletedMovieCoversWithActiveWork.Contains(movieId);
+            }
+
+            if (!deleteRecreatedCovers)
+            {
+                return;
+            }
+
+            DeleteMovieCoverFolder(movieId);
+
+            lock (_movieCoverQueueLock)
+            {
+                if (!_activeMovieCoverWorkerCounts.ContainsKey(movieId) &&
+                    !_movieCoverProducerCounts.ContainsKey(movieId))
+                {
+                    ClearDeletedMovieCoverState(movieId);
                 }
             }
         }
 
-        public void HandleAsync(StudiosDeletedEvent message)
+        private void DeleteMovieCoverFolder(int movieId)
         {
-            foreach (var studio in message.Studios)
+            var path = GetMovieCoverPath(movieId);
+            if (_diskProvider.FolderExists(path))
             {
-                var path = GetStudioCoverPath(studio.Id);
-                if (_diskProvider.FolderExists(path))
+                _diskProvider.DeleteFolder(path, true);
+            }
+        }
+
+        private void DeletePerformerCovers(Performer performer)
+        {
+            RemoveCoverExistsCache(performer.Images, coverType => GetPerformerCoverPath(performer.Id, coverType));
+
+            var path = GetPerformerCoverPath(performer.Id);
+            if (_diskProvider.FolderExists(path))
+            {
+                _diskProvider.DeleteFolder(path, true);
+            }
+        }
+
+        private void ReconcileShutdown(Thread exitingWorker = null)
+        {
+            if (_movieCoverLifecycleState != MovieCoverLifecycleState.Stopping ||
+                _movieCoverWorkers.Any(worker => worker != exitingWorker && worker.IsAlive))
+            {
+                return;
+            }
+
+            _movieCoverWorkers.Clear();
+            _movieCoverLifecycleState = MovieCoverLifecycleState.Stopped;
+        }
+
+        private void ClearDeletedMovieCoverState(int movieId)
+        {
+            _deletedMovieCoversWithActiveWork.Remove(movieId);
+            _movieCoverHighWaterSequences.Remove(movieId);
+        }
+
+        private void PurgeDeletedMovieCovers(HashSet<int> deletedMovieIds)
+        {
+            lock (_movieCoverQueueLock)
+            {
+                var retainedMovieCoverIds = _movieCoverQueue.Where(movieId => !deletedMovieIds.Contains(movieId)).ToArray();
+                var removedQueuedMovieCovers = _movieCoverQueue.Count - retainedMovieCoverIds.Length;
+                _movieCoverQueue.Clear();
+
+                foreach (var movieId in retainedMovieCoverIds)
                 {
-                    _diskProvider.DeleteFolder(path, true);
+                    _movieCoverQueue.Enqueue(movieId);
+                }
+
+                foreach (var movieId in deletedMovieIds)
+                {
+                    _pendingMovieCovers.Remove(movieId);
+
+                    if (_movieCoverProducerCounts.ContainsKey(movieId) || _activeMovieCoverWorkerCounts.ContainsKey(movieId))
+                    {
+                        _movieCoverHighWaterSequences[movieId] = Interlocked.Increment(ref _movieCoverSequence);
+                        _deletedMovieCoversWithActiveWork.Add(movieId);
+                    }
+                    else
+                    {
+                        ClearDeletedMovieCoverState(movieId);
+                    }
+                }
+
+                // A worker may already have consumed this permit while waiting for the
+                // queue lock; its empty-queue path absorbs that wake-up instead.
+                for (var i = 0; i < removedQueuedMovieCovers; i++)
+                {
+                    _queuedMovieCovers.Wait(0, CancellationToken.None);
+                }
+
+                if (removedQueuedMovieCovers > 0)
+                {
+                    _movieCoverQueueSlots.Release(removedQueuedMovieCovers);
                 }
             }
+        }
+
+        internal sealed class MovieCoverQueueTestSeam
+        {
+            private readonly MediaCoverService _owner;
+
+            internal MovieCoverQueueTestSeam(MediaCoverService owner)
+            {
+                _owner = owner;
+                SlotAcquired = (_, _) => { };
+            }
+
+            internal TimeSpan ShutdownTimeout
+            {
+                get => _owner._movieCoverShutdownTimeout;
+                set => _owner._movieCoverShutdownTimeout = value;
+            }
+
+            internal Action<Movie, long> SlotAcquired { get; set; }
+            internal int BlockedProducerCount => Volatile.Read(ref _owner._movieCoverBlockedProducerCount);
+
+            internal int PendingUniqueCount
+            {
+                get
+                {
+                    lock (_owner._movieCoverQueueLock)
+                    {
+                        return _owner._pendingMovieCovers.Count;
+                    }
+                }
+            }
+
+            internal bool Stopping
+            {
+                get
+                {
+                    lock (_owner._movieCoverQueueLock)
+                    {
+                        return _owner._movieCoverLifecycleState == MovieCoverLifecycleState.Stopping;
+                    }
+                }
+            }
+
+            internal int WorkerPoolSize
+            {
+                get
+                {
+                    lock (_owner._movieCoverQueueLock)
+                    {
+                        return _owner._movieCoverWorkers.Count;
+                    }
+                }
+            }
+
+            internal int WorkerCountAlive
+            {
+                get
+                {
+                    lock (_owner._movieCoverQueueLock)
+                    {
+                        return _owner._movieCoverWorkers.Count(worker => worker.IsAlive);
+                    }
+                }
+            }
+
+            internal bool HasHighWaterSequence(int movieId)
+            {
+                lock (_owner._movieCoverQueueLock)
+                {
+                    return _owner._movieCoverHighWaterSequences.ContainsKey(movieId);
+                }
+            }
+
+            internal void InvokeSlotAcquired(Movie movie, long sequence)
+            {
+                try
+                {
+                    SlotAcquired(movie, sequence);
+                }
+                catch (Exception ex)
+                {
+                    _owner._logger.Error(ex, "Error in media cover queue test hook");
+                }
+            }
+        }
+
+        private sealed class PendingMovieCover
+        {
+            public PendingMovieCover(Movie movie, long sequence)
+            {
+                Movie = movie;
+                Sequence = sequence;
+            }
+
+            public Movie Movie { get; }
+            public long Sequence { get; }
         }
     }
 }

@@ -32,6 +32,7 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("Movie.Name.S01E01.INTERNAL.720p.HDTV.x264-aAF-RakuvUS-Obfuscated", "aAF")]
         [TestCase("Movie.Name.2018.720p.WEBRip.DDP5.1.x264-NTb-postbot", "NTb")]
         [TestCase("Movie.Name.2018.720p.WEBRip.DDP5.1.x264-NTb-xpost", "NTb")]
+        [TestCase("Movie.Name.2018.1080p.AMZN.WEB-DL.DDP2.0.H.264-ToonsHub.mkv-[N-Z-B]-xpost", "ToonsHub")]
         [TestCase("Movie.Name.S02E24.1080p.AMZN.WEBRip.DD5.1.x264-CasStudio-AsRequested", "CasStudio")]
         [TestCase("Movie.Name.S04E11.Lamster.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb-AlternativeToRequested", "NTb")]
         [TestCase("Movie.Name.S16E04.Third.Wheel.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb-GEROV", "NTb")]
@@ -167,20 +168,23 @@ namespace NzbDrone.Core.Test.ParserTests
             Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().Be(expected);
         }
 
-        /*
-        [TestCase("[FFF] Invaders of the Movies!! - S01E11 - Someday, With Movies", "FFF")]
-        [TestCase("[HorribleSubs] Invaders of the Movies!! - S01E12 - Movies Going Well!!", "HorribleSubs")]
-        [TestCase("[Anime-Koi] Movies - S01E06 - Guys From Movies", "Anime-Koi")]
-        [TestCase("[Anime-Koi] Movies - S01E07 - A High-Grade Movies", "Anime-Koi")]
-        [TestCase("[Anime-Koi] Kami-sama Movies 2 - 01 [h264-720p][28D54E2C]", "Anime-Koi")]
-
-        public void should_parse_anime_release_groups(string title, string expected)
-        {
-            Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().Be(expected);
-        }*/
-
         [TestCase("Terrible.Anime.Title.2020.DBOX.480p.x264-iKaos [v3] [6AFFEF6B]")]
         public void should_not_parse_anime_hash_as_release_group(string title)
+        {
+            Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().BeNull();
+        }
+
+        [TestCase("Studio Name 26 09 01 Performer Name 1080p WEB x265 EAC3 -Hveðrungr", "Hveðrungr")]
+        [TestCase("Studio Name 26 09 01 Performer Name 1080p BD x265 Opus AAC -Báleygr", "Báleygr")]
+        public void should_parse_non_ascii_release_group(string title, string expected)
+        {
+            Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().Be(expected);
+        }
+
+        [TestCase("Studio Name (2026) - 26.09.01 - Hart-Shaped Scene [SDTV][AAC 2.0][x264]")]
+        [TestCase("Studio Name (2026) - 26.09.01 - Hart-Shaped Scene [HDTV-480p][AAC 2.0][x264]")]
+        [TestCase("Studio Name (2026) - 26.09.01 - Hart-Shaped Scene [480p-HDTV][AAC 2.0][x264]")]
+        public void should_not_parse_scene_title_containing_a_dash_as_release_group(string title)
         {
             Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().BeNull();
         }
@@ -202,6 +206,24 @@ namespace NzbDrone.Core.Test.ParserTests
             {
                 result.ReleaseGroup.Should().NotBe(result.StudioTitle);
             }
+        }
+
+        [TestCase("Studio.26.01.01.Performer.Name.Scene.Title.XXX.1080p.HEVC.x265.PRT", "PRT")]
+        [TestCase("Studio.26.01.01.Performer.Name.Scene.Title.XXX.1080p.HEVC.x265.PRT[XvX]", "PRT")]
+        [TestCase("Studio.26.01.01.Performer.Name.Scene.Title.XXX.1080p.HEVC.x265.PRT.mkv", "PRT")]
+        [TestCase("Studio.26.01.01.Prt.Scene.Title.XXX.1080p.HEVC.x265-GROUP", "GROUP")]
+        [TestCase("Studio.26.01.01.Scene.Title.PRT.XXX.1080p.HEVC.x265", null)]
+        [TestCase("[Studio] (Performer Name) Scene Title XXX (2026-01-01) (1080p HEVC) [GhostFreakXX]", "GhostFreakXX")]
+        public void should_parse_scene_release_group_without_dash(string title, string expected)
+        {
+            Parser.ReleaseGroupParser.ParseReleaseGroup(title).Should().Be(expected);
+        }
+
+        [TestCase("Studio.26.01.01.Performer.Name.Scene.Title.XXX.1080p.HEVC.x265.PRT", "PRT")]
+        [TestCase("Studio.22.10.18.Title.XXX.720p.HEVC.x265.PRT[XvX]", "PRT")]
+        public void should_parse_scene_release_group_without_dash_from_full_title(string title, string expected)
+        {
+            Parser.Parser.ParseMovieTitle(title).ReleaseGroup.Should().Be(expected);
         }
     }
 }

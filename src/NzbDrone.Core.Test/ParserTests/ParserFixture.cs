@@ -42,6 +42,12 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("We Are the Movie!.2013.720p.H264.mkv", "We Are the Movie!")]
         [TestCase("(500).Days.Of.Movie.(2009).DTS.1080p.BluRay.x264.NLsubs", "(500) Days Of Movie")]
         [TestCase("To.Live.and.Movie.in.L.A.1985.1080p.BluRay", "To Live and Movie in L.A.")]
+
+        // A part is kept dotted only while it reads as a letter of an acronym.
+        [TestCase("S.W.A.T.Movie.2003.1080p.BluRay", "S.W.A.T. Movie")]
+        [TestCase("Movie.of.Dr.No.1962.1080p.BluRay", "Movie of Dr. No")]
+        [TestCase("The.A.Team.Movie.2010.1080p.BluRay", "The A Team Movie")]
+        [TestCase("Movie.Part.2.1985.1080p.BluRay", "Movie Part 2")]
         [TestCase("A.I.Artificial.Movie.(2001)", "A.I. Artificial Movie")]
         [TestCase("A.Movie.Name.(1998)", "A Movie Name")]
         [TestCase("www.Torrenting.com - Movie.2008.720p.X264-DIMENSION", "Movie")]
@@ -51,7 +57,7 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("Der.Movie.James.German.Bluray.FuckYou.Pso.Why.cant.you.follow.scene.rules.1998", "Der Movie James")]
         [TestCase("Movie.German.DL.AC3.Dubbed..BluRay.x264-PsO", "Movie")]
         [TestCase("Valana la Movie TRUEFRENCH BluRay 720p 2016 kjhlj", "Valana la Movie")]
-        [TestCase("Mission Movie: Rogue Movie (2015)�[XviD - Ita Ac3 - SoftSub Ita]azione, spionaggio, thriller *Prima Visione* Team mulnic Tom Cruise", "Mission Movie: Rogue Movie")]
+        [TestCase("Mission Movie: Rogue Movie (2015)\uFFFD[XviD - Ita Ac3 - SoftSub Ita]azione, spionaggio, thriller *Prima Visione* Team mulnic Tom Cruise", "Mission Movie: Rogue Movie")]
         [TestCase("Movie.Movie.2000.FRENCH..BluRay.-AiRLiNE", "Movie Movie")]
         [TestCase("My Movie 1999 German Bluray", "My Movie")]
         [TestCase("Leaving Movie by Movie (1897) [DVD].mp4", "Leaving Movie by Movie")]
@@ -70,8 +76,8 @@ namespace NzbDrone.Core.Test.ParserTests
         [TestCase("Roccos.Abbondanza.7.XXX.DVDRip.x264-HORNDOGS", "Roccos Abbondanza 7")]
         [TestCase("Oil Explosion 3 (Elegant Angel) XXX DVDRip NEW 2018", "Oil Explosion 3")]
         [TestCase("Elegant Angel.2024.Oil Explosion 8.1080p-VERIFIED", "Oil Explosion 8")]
-        [TestCase("[EvilAngel] Strap Attack #16 [2012] [1080p]", "Strap Attack #16")]
         [TestCase("Blacked.2024.Level Up Vol. 3.1080p-VERIFIED", "Level Up Vol  3")]
+        [TestCase("[EvilAngel] Strap Attack #16 [2012] [1080p]", "Strap Attack #16")]
         public void should_parse_movie_title(string postTitle, string title)
         {
             Parser.Parser.ParseMovieTitle(postTitle).PrimaryMovieTitle.Should().Be(title);

@@ -17,7 +17,7 @@ import { QualityModel } from 'Quality/Quality';
 import MediaInfo from 'typings/MediaInfo';
 import formatBytes from 'Utilities/Number/formatBytes';
 import translate from 'Utilities/String/translate';
-import styles from './UnmappedFilesTableRow.css';
+import styles from './UnmappedFilesTableRow.module.css';
 
 interface UnmappedFilesTableRowProps {
   id: number;
@@ -127,11 +127,14 @@ class UnmappedFilesTableRow extends Component<
       <>
         {columns.map((column) => {
           const { name, isVisible } = column;
+
           if (!isVisible) {
             return null;
           }
+
           // Type-safe dynamic CSS module access
           const cellClass = (styles as unknown as Record<string, string>)[name];
+
           if (name === 'select') {
             return (
               <VirtualTableSelectCell
@@ -146,6 +149,7 @@ class UnmappedFilesTableRow extends Component<
               />
             );
           }
+
           if (name === 'path') {
             return (
               <VirtualTableRowCell
@@ -157,6 +161,7 @@ class UnmappedFilesTableRow extends Component<
               </VirtualTableRowCell>
             );
           }
+
           if (name === 'size') {
             return (
               <VirtualTableRowCell key={name} className={cellClass}>
@@ -164,6 +169,7 @@ class UnmappedFilesTableRow extends Component<
               </VirtualTableRowCell>
             );
           }
+
           if (name === 'dateAdded') {
             return (
               <RelativeDateCell
@@ -174,6 +180,7 @@ class UnmappedFilesTableRow extends Component<
               />
             );
           }
+
           if (name === 'quality') {
             return (
               <VirtualTableRowCell key={name} className={cellClass}>
@@ -181,21 +188,29 @@ class UnmappedFilesTableRow extends Component<
               </VirtualTableRowCell>
             );
           }
+
           if (name === 'actions') {
             return (
               <VirtualTableRowCell key={name} className={cellClass}>
-                <IconButton name={icons.INFO} onPress={this.onDetailsPress} />
+                <IconButton
+                  name={icons.INFO}
+                  aria-label={translate('Details')}
+                  onPress={this.onDetailsPress}
+                />
                 <IconButton
                   name={icons.INTERACTIVE}
+                  aria-label={translate('ManualImport')}
                   onPress={this.onInteractiveImportPress}
                 />
                 <IconButton
                   name={icons.DELETE}
+                  aria-label={translate('Delete')}
                   onPress={this.onDeleteFilePress}
                 />
               </VirtualTableRowCell>
             );
           }
+
           return null;
         })}
 
@@ -205,8 +220,6 @@ class UnmappedFilesTableRow extends Component<
           showFilterExistingFiles={true}
           filterExistingFiles={true}
           showImportMode={false}
-          showReplaceExistingFiles={false}
-          replaceExistingFiles={false}
           onModalClose={this.onInteractiveImportModalClose}
         />
 

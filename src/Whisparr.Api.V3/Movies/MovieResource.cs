@@ -10,6 +10,7 @@ using NzbDrone.Core.MediaCover;
 using NzbDrone.Core.Movies;
 using NzbDrone.Core.Movies.Credits;
 using NzbDrone.Core.Parser;
+using NzbDrone.Core.Qualities;
 using Swashbuckle.AspNetCore.Annotations;
 using Whisparr.Api.V3.MovieFiles;
 using Whisparr.Api.V3.Movies;
@@ -17,6 +18,146 @@ using Whisparr.Http.REST;
 
 namespace Whisparr.Api.V3.Movies
 {
+    public static class MovieResourceMapper
+    {
+        public static Movie ToModel(this MovieResource resource)
+        {
+            if (resource == null)
+            {
+                return null;
+            }
+
+            return new Movie
+            {
+                Id = resource.Id,
+
+                MovieMetadata = new MovieMetadata
+                {
+                    ForeignId = resource.ForeignId,
+                    TmdbId = resource.TmdbId,
+                    Title = resource.Title,
+                    Genres = resource.Genres,
+                    Images = resource.Images,
+                    SortTitle = resource.SortTitle,
+                    ReleaseDateUtc = resource.ReleaseDate,
+                    Year = resource.Year,
+                    Overview = resource.Overview,
+                    Website = resource.Website,
+                    Ratings = resource.Ratings,
+                    StudioTitle = resource.StudioTitle,
+                    StudioForeignId = resource.StudioForeignId,
+                    Runtime = resource.Runtime,
+                    CleanTitle = resource.CleanTitle,
+                    ImdbId = resource.ImdbId,
+                    TpdbId = resource.TpdbId,
+                    StashId = resource.StashId,
+                    ItemType = resource.ItemType
+                },
+
+                Path = resource.Path,
+                QualityProfileId = resource.QualityProfileId,
+
+                Monitored = resource.Monitored,
+
+                RootFolderPath = resource.RootFolderPath,
+
+                Tags = resource.Tags ?? new HashSet<int>(),
+                Added = resource.Added,
+                AddOptions = resource.AddOptions
+            };
+        }
+
+        public static Movie ToModel(this MovieResource resource, Movie movie)
+        {
+            var updatedMovie = resource.ToModel();
+
+            movie.ApplyChanges(updatedMovie);
+
+            return movie;
+        }
+
+        public static List<Movie> ToModel(this IEnumerable<MovieResource> resources)
+        {
+            return resources.Select(ToModel).ToList();
+        }
+
+        public static List<MovieResource> ToResource(this IEnumerable<Movie> movies, int availDelay, IUpgradableSpecification upgradableSpecification = null, ICustomFormatCalculationService formatCalculationService = null)
+        {
+            return movies.Select(x => ToResource(x, availDelay, upgradableSpecification, formatCalculationService)).ToList();
+        }
+
+        public static MovieResource ToResource(this Movie model, int availDelay, IUpgradableSpecification upgradableSpecification = null, ICustomFormatCalculationService formatCalculationService = null)
+        {
+            if (model == null || model.MovieMetadata.Value == null)
+            {
+                return null;
+            }
+
+            var size = model.MovieFile?.Size ?? 0;
+
+            var movieFile = model.MovieFile?.ToResource(model, upgradableSpecification, formatCalculationService);
+
+            var collection = model.MovieMetadata.Value.CollectionTmdbId > 0 ? new MovieCollectionResource { Title = model.MovieMetadata.Value.CollectionTitle, TmdbId = model.MovieMetadata.Value.CollectionTmdbId } : null;
+
+            // Convert to tmdb: if TmdbId is present, to allow GetMovieById(string id) to be used.
+            var titleSlug = model.TmdbId > 0 ? $"tmdb:{model.TmdbId}" : model.MovieMetadata.Value.ForeignId;
+
+            return new MovieResource
+            {
+                Id = model.Id,
+                ForeignId = model.ForeignId,
+                TmdbId = model.TmdbId,
+                TpdbId = model.TpdbId,
+                StashId = model.MovieMetadata.Value.StashId,
+                Title = model.Title,
+                Code = model.MovieMetadata.Value.Code,
+                OriginalLanguage = model.MovieMetadata.Value.OriginalLanguage,
+                SortTitle = model.Title.NormalizeTitle(),
+                AlternateTitles = model.MovieMetadata.Value.AlternativeTitles.ToResource(),
+                ReleaseDate = model.GetReleaseDate(),
+
+                SizeOnDisk = size,
+                Status = model.MovieMetadata.Value.Status,
+                Overview = model.MovieMetadata.Value.Overview,
+
+                Images = model.MovieMetadata.Value.Images.JsonClone(),
+
+                Year = model.Year,
+
+                MovieFileId = model.MovieFileId,
+
+                Path = model.Path,
+                QualityProfileId = model.QualityProfileId,
+
+                Monitored = model.Monitored,
+
+                IsAvailable = model.IsAvailable(availDelay),
+                FolderName = model.FolderName(),
+
+                Runtime = model.MovieMetadata.Value.Runtime,
+                CleanTitle = model.MovieMetadata.Value.CleanTitle,
+                ImdbId = model.ImdbId,
+                TitleSlug = titleSlug,
+                RootFolderPath = model.RootFolderPath,
+                Website = model.MovieMetadata.Value.Website,
+                Genres = model.MovieMetadata.Value.Genres,
+                Tags = model.Tags,
+                Added = model.Added,
+                AddOptions = model.AddOptions,
+                Ratings = model.MovieMetadata.Value.Ratings,
+                MovieFile = movieFile,
+                StudioTitle = model.MovieMetadata.Value.StudioTitle,
+                StudioForeignId = model.MovieMetadata.Value.StudioForeignId,
+                SearchCredits = model.MovieMetadata.Value.Credits,
+                PerformerForeignIds = model.MovieMetadata.Value.PerformerForeignIds,
+                PerformerNames = model.MovieMetadata.Value.PerformerNames,
+                ItemType = model.MovieMetadata.Value.ItemType,
+                LastSearchTime = model.LastSearchTime,
+                Collection = collection,
+            };
+        }
+    }
+
     public class MovieResource : RestResource
     {
         public MovieResource()
@@ -26,10 +167,6 @@ namespace Whisparr.Api.V3.Movies
             Genres = new List<string>();
             Monitored = true;
         }
-
-        // Todo: Sorters should be done completely on the client
-        // Todo: Is there an easy way to keep IgnoreArticlesWhenSorting in sync between, Series, History, Missing?
-        // Todo: We should get the entire Profile instead of ID and Name separately
 
         // View Only
         public string Title { get; set; }
@@ -45,8 +182,6 @@ namespace Whisparr.Api.V3.Movies
         public string PhysicalReleaseNote { get; set; }
         public List<MediaCover> Images { get; set; }
         public string Website { get; set; }
-
-        // public bool Downloaded { get; set; }
         public string RemotePoster { get; set; }
         public int Year { get; set; }
         public string StudioTitle { get; set; }
@@ -98,139 +233,16 @@ namespace Whisparr.Api.V3.Movies
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         [SwaggerIgnore]
         public bool IsExcluded { get; set; }
-    }
 
-    public static class MovieResourceMapper
-    {
-        public static MovieResource ToResource(this Movie model, int availDelay, IUpgradableSpecification upgradableSpecification = null, ICustomFormatCalculationService formatCalculationService = null)
-        {
-            if (model == null || model.MovieMetadata.Value == null)
-            {
-                return null;
-            }
+        // Hiding this so people don't think its usable (only used for searches)
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [SwaggerIgnore]
+        public bool IsExisting { get; set; }
 
-            var size = model.MovieFile?.Size ?? 0;
-
-            var movieFile = model.MovieFile?.ToResource(model, upgradableSpecification, formatCalculationService);
-
-            var collection = model.MovieMetadata.Value.CollectionTmdbId > 0 ? new MovieCollectionResource { Title = model.MovieMetadata.Value.CollectionTitle, TmdbId = model.MovieMetadata.Value.CollectionTmdbId } : null;
-
-            return new MovieResource
-            {
-                Id = model.Id,
-                ForeignId = model.ForeignId,
-                TmdbId = model.TmdbId,
-                TpdbId = model.TpdbId,
-                StashId = model.MovieMetadata.Value.StashId,
-                Title = model.Title,
-                Code = model.MovieMetadata.Value.Code,
-                OriginalLanguage = model.MovieMetadata.Value.OriginalLanguage,
-                SortTitle = model.Title.NormalizeTitle(),
-                AlternateTitles = model.MovieMetadata.Value.AlternativeTitles.ToResource(),
-                ReleaseDate = model.GetReleaseDate(),
-
-                SizeOnDisk = size,
-                Status = model.MovieMetadata.Value.Status,
-                Overview = model.MovieMetadata.Value.Overview,
-
-                Images = model.MovieMetadata.Value.Images.JsonClone(),
-
-                Year = model.Year,
-
-                MovieFileId = model.MovieFileId,
-
-                Path = model.Path,
-                QualityProfileId = model.QualityProfileId,
-
-                Monitored = model.Monitored,
-
-                IsAvailable = model.IsAvailable(availDelay),
-                FolderName = model.FolderName(),
-
-                Runtime = model.MovieMetadata.Value.Runtime,
-                CleanTitle = model.MovieMetadata.Value.CleanTitle,
-                ImdbId = model.ImdbId,
-                TitleSlug = model.MovieMetadata.Value.ForeignId.ToString(),
-                RootFolderPath = model.RootFolderPath,
-                Website = model.MovieMetadata.Value.Website,
-                Genres = model.MovieMetadata.Value.Genres,
-                Tags = model.Tags,
-                Added = model.Added,
-                AddOptions = model.AddOptions,
-                Ratings = model.MovieMetadata.Value.Ratings,
-                MovieFile = movieFile,
-                StudioTitle = model.MovieMetadata.Value.StudioTitle,
-                StudioForeignId = model.MovieMetadata.Value.StudioForeignId,
-                SearchCredits = model.MovieMetadata.Value.Credits,
-                PerformerForeignIds = model.MovieMetadata.Value.PerformerForeignIds,
-                PerformerNames = model.MovieMetadata.Value.PerformerNames,
-                ItemType = model.MovieMetadata.Value.ItemType,
-                LastSearchTime = model.LastSearchTime,
-                Collection = collection,
-            };
-        }
-
-        public static Movie ToModel(this MovieResource resource)
-        {
-            if (resource == null)
-            {
-                return null;
-            }
-
-            return new Movie
-            {
-                Id = resource.Id,
-
-                MovieMetadata = new MovieMetadata
-                {
-                    ForeignId = resource.ForeignId,
-                    TmdbId = resource.TmdbId,
-                    Title = resource.Title,
-                    Genres = resource.Genres,
-                    Images = resource.Images,
-                    SortTitle = resource.SortTitle,
-                    ReleaseDateUtc = resource.ReleaseDate,
-                    Year = resource.Year,
-                    Overview = resource.Overview,
-                    Website = resource.Website,
-                    Ratings = resource.Ratings,
-                    StudioTitle = resource.StudioTitle,
-                    Runtime = resource.Runtime,
-                    CleanTitle = resource.CleanTitle,
-                    ImdbId = resource.ImdbId,
-                    TpdbId = resource.TpdbId
-                },
-
-                Path = resource.Path,
-                QualityProfileId = resource.QualityProfileId,
-
-                Monitored = resource.Monitored,
-
-                RootFolderPath = resource.RootFolderPath,
-
-                Tags = resource.Tags ?? new HashSet<int>(),
-                Added = resource.Added,
-                AddOptions = resource.AddOptions
-            };
-        }
-
-        public static Movie ToModel(this MovieResource resource, Movie movie)
-        {
-            var updatedMovie = resource.ToModel();
-
-            movie.ApplyChanges(updatedMovie);
-
-            return movie;
-        }
-
-        public static List<MovieResource> ToResource(this IEnumerable<Movie> movies, int availDelay, IUpgradableSpecification upgradableSpecification = null, ICustomFormatCalculationService formatCalculationService = null)
-        {
-            return movies.Select(x => ToResource(x, availDelay, upgradableSpecification, formatCalculationService)).ToList();
-        }
-
-        public static List<Movie> ToModel(this IEnumerable<MovieResource> resources)
-        {
-            return resources.Select(ToModel).ToList();
-        }
+        // Quality of the file the existing movie already has, so search results can say
+        // more than "Existing". Only set for lookups; see IsExisting.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [SwaggerIgnore]
+        public QualityModel ExistingQuality { get; set; }
     }
 }

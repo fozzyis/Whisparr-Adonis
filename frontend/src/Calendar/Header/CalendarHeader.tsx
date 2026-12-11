@@ -1,7 +1,7 @@
 import moment from 'moment';
 import React, { useCallback, useMemo } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import AppState from 'App/State/AppState';
+import { useAppDimension } from 'App/appStore';
+import DateInput from 'Components/DateInput';
 import Icon from 'Components/Icon';
 import Button from 'Components/Link/Button';
 import LoadingIndicator from 'Components/Loading/LoadingIndicator';
@@ -10,52 +10,66 @@ import MenuButton from 'Components/Menu/MenuButton';
 import MenuContent from 'Components/Menu/MenuContent';
 import ViewMenuItem from 'Components/Menu/ViewMenuItem';
 import { align, icons } from 'Helpers/Props';
-import {
-  gotoCalendarNextRange,
-  gotoCalendarPreviousRange,
-  gotoCalendarToday,
-  setCalendarView,
-} from 'Store/Actions/calendarActions';
-import createDimensionsSelector from 'Store/Selectors/createDimensionsSelector';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import translate from 'Utilities/String/translate';
+import { setCalendarOption, useCalendarOption } from '../calendarOptionsStore';
+import { CalendarView } from '../calendarViews';
+import useCalendar, {
+  goToDate,
+  goToNextRange,
+  goToPreviousRange,
+  goToToday,
+  useCalendarRange,
+  useCalendarTime,
+} from '../useCalendar';
 import CalendarHeaderViewButton from './CalendarHeaderViewButton';
-import styles from './CalendarHeader.css';
+import styles from './CalendarHeader.module.css';
 
 function CalendarHeader() {
-  const dispatch = useDispatch();
+  const { isFetching } = useCalendar();
 
-  const { isFetching, view, time, start, end } = useSelector(
-    (state: AppState) => state.calendar
-  );
+  const view = useCalendarOption('view');
+  const time = useCalendarTime();
+  const { start, end } = useCalendarRange();
 
-  const { isSmallScreen, isLargeScreen } = useSelector(
-    createDimensionsSelector()
-  );
+  const isSmallScreen = useAppDimension('isSmallScreen');
+  const isLargeScreen = useAppDimension('isLargeScreen');
 
-  const { longDateFormat } = useSelector(createUISettingsSelector());
+  const { longDateFormat } = useUiSettingsValues();
 
-  const handleViewChange = useCallback(
-    (newView: string) => {
-      dispatch(setCalendarView({ view: newView }));
-    },
-    [dispatch]
-  );
+  const handleViewChange = useCallback((newView: string) => {
+    setCalendarOption('view', newView as CalendarView);
+  }, []);
 
   const handleTodayPress = useCallback(() => {
-    dispatch(gotoCalendarToday());
-  }, [dispatch]);
+    goToToday();
+  }, []);
 
   const handlePreviousPress = useCallback(() => {
-    dispatch(gotoCalendarPreviousRange());
-  }, [dispatch]);
+    goToPreviousRange();
+  }, []);
 
   const handleNextPress = useCallback(() => {
-    dispatch(gotoCalendarNextRange());
-  }, [dispatch]);
+    goToNextRange();
+  }, []);
+
+  const datePickerValue = useMemo(() => {
+    if (view === 'month') {
+      return moment(time).locale('en').startOf('month').format('YYYY-MM-DD');
+    }
+
+    if (start) {
+      return moment(start).locale('en').format('YYYY-MM-DD');
+    }
+
+    return '';
+  }, [view, time, start]);
 
   const title = useMemo(() => {
-    const timeMoment = moment(time);
+    // The store's first `time` is created when the module loads, before the UI
+    // language's moment locale has, and a clone keeps the locale it was made
+    // with. Format it in the current one.
+    const timeMoment = moment(time).locale(moment.locale());
     const startMoment = moment(start);
     const endMoment = moment(end);
 
@@ -110,6 +124,14 @@ function CalendarHeader() {
           >
             {translate('Today')}
           </Button>
+
+          <DateInput
+            className={styles.datePicker}
+            value={datePickerValue}
+            label={translate('GoToDate')}
+            isDisabled={view === 'agenda'}
+            onChange={goToDate}
+          />
         </div>
 
         {isSmallScreen ? null : (

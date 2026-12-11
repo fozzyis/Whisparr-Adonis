@@ -1,9 +1,13 @@
 import React from 'react';
-import getLanguageName from 'Utilities/String/getLanguageName';
+import useLanguageName from 'Language/useLanguageName';
+import MediaInfoData from 'typings/MediaInfo';
 import translate from 'Utilities/String/translate';
-import useMovieFile from './useMovieFile';
+import { useSingleMovieFile } from './useMovieFile';
 
-function formatLanguages(languages: string | undefined) {
+export function formatLanguages(
+  languages: string | undefined,
+  getLanguageName: (code: string) => string
+) {
   if (!languages) {
     return null;
   }
@@ -31,21 +35,20 @@ function formatLanguages(languages: string | undefined) {
 }
 
 export type MediaInfoType =
-  | 'audio'
-  | 'audioLanguages'
-  | 'subtitles'
-  | 'video'
-  | 'videoDynamicRangeType';
+  'audio' | 'audioLanguages' | 'subtitles' | 'video' | 'videoDynamicRangeType';
 
-interface MediaInfoProps {
-  movieFileId?: number;
+interface MediaInfoDisplayProps {
+  mediaInfo: MediaInfoData | undefined;
   type: MediaInfoType;
 }
 
-function MediaInfo({ movieFileId, type }: MediaInfoProps) {
-  const movieFile = useMovieFile(movieFileId);
+export function MediaInfoDisplay({
+  mediaInfo,
+  type,
+}: Readonly<MediaInfoDisplayProps>) {
+  const getLanguageName = useLanguageName();
 
-  if (!movieFile?.mediaInfo) {
+  if (!mediaInfo) {
     return null;
   }
 
@@ -56,7 +59,7 @@ function MediaInfo({ movieFileId, type }: MediaInfoProps) {
     subtitles,
     videoCodec,
     videoDynamicRangeType,
-  } = movieFile.mediaInfo;
+  } = mediaInfo;
 
   if (type === 'audio') {
     return (
@@ -71,11 +74,11 @@ function MediaInfo({ movieFileId, type }: MediaInfoProps) {
   }
 
   if (type === 'audioLanguages') {
-    return formatLanguages(audioLanguages);
+    return formatLanguages(audioLanguages, getLanguageName);
   }
 
   if (type === 'subtitles') {
-    return formatLanguages(subtitles);
+    return formatLanguages(subtitles, getLanguageName);
   }
 
   if (type === 'video') {
@@ -87,6 +90,18 @@ function MediaInfo({ movieFileId, type }: MediaInfoProps) {
   }
 
   return null;
+}
+
+interface MediaInfoProps {
+  movieFileId: number;
+  type: MediaInfoType;
+}
+
+// Fetching wrapper — use when only movieFileId is available (e.g. Calendar).
+function MediaInfo({ movieFileId, type }: Readonly<MediaInfoProps>) {
+  const { data: movieFile } = useSingleMovieFile(movieFileId);
+
+  return <MediaInfoDisplay mediaInfo={movieFile?.mediaInfo} type={type} />;
 }
 
 export default MediaInfo;

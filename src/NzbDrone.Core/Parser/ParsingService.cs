@@ -6,7 +6,6 @@ using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.IndexerSearch.Definitions;
 using NzbDrone.Core.Movies;
-using NzbDrone.Core.Movies.Studios;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Parser.RomanNumerals;
 
@@ -25,15 +24,12 @@ namespace NzbDrone.Core.Parser
         private static HashSet<ArabicRomanNumeral> _arabicRomanNumeralMappings;
 
         private readonly IMovieService _movieService;
-        private readonly IStudioService _studioService;
         private readonly Logger _logger;
 
         public ParsingService(IMovieService movieService,
-                              IStudioService studioService,
                               Logger logger)
         {
             _movieService = movieService;
-            _studioService = studioService;
             _logger = logger;
 
             if (_arabicRomanNumeralMappings == null)
@@ -72,21 +68,20 @@ namespace NzbDrone.Core.Parser
                 return _movieService.FindByTitle(title);
             }
 
-            if (parsedMovieInfo.IsScene)
+            if (parsedMovieInfo.IsScene || parsedMovieInfo.IsDatelessScene)
             {
-                return _movieService.FindScene(parsedMovieInfo, interactive, null);
-            }
-            else
-            {
-                var result = TryGetMovieByTitleAndOrYear(parsedMovieInfo);
+                var scene = _movieService.FindScene(parsedMovieInfo, interactive, null);
 
-                if (result != null)
+                if (scene != null || !parsedMovieInfo.IsDatelessScene)
                 {
-                    return result.Movie;
+                    return scene;
                 }
             }
 
-            return null;
+            // Not a scene, or a dateless "Studio - Title" release that may be a movie named "Title - Subtitle"
+            var result = TryGetMovieByTitleAndOrYear(parsedMovieInfo);
+
+            return result?.Movie;
         }
 
         public RemoteMovie Map(ParsedMovieInfo parsedMovieInfo, string imdbId, int tmdbId, SearchCriteriaBase searchCriteria = null)
@@ -139,8 +134,10 @@ namespace NzbDrone.Core.Parser
         private FindMovieResult FindMovie(ParsedMovieInfo parsedMovieInfo, string imdbId, int tmdbId, SearchCriteriaBase searchCriteria)
         {
             FindMovieResult result = null;
+            var searchingForScene = searchCriteria?.Movie.MovieMetadata?.Value.ItemType == ItemType.Scene;
+            var sceneLookup = parsedMovieInfo.IsScene || parsedMovieInfo.IsDatelessScene || searchingForScene;
 
-            if (parsedMovieInfo.IsScene || searchCriteria?.Movie.MovieMetadata?.Value.ItemType == ItemType.Scene)
+            if (sceneLookup)
             {
                 result = GetSceneMovie(parsedMovieInfo, searchCriteria);
 
@@ -149,7 +146,11 @@ namespace NzbDrone.Core.Parser
                     _logger.Debug($"No matching scene '{searchCriteria}' for '{parsedMovieInfo}'");
                 }
             }
-            else
+
+            // A dateless "Studio - Title" parse may just as well be a movie named "Title - Subtitle", so fall back to a movie lookup
+            var datelessMovieFallback = result == null && parsedMovieInfo.IsDatelessScene && !searchingForScene;
+
+            if (datelessMovieFallback || !sceneLookup)
             {
                 if (result == null && tmdbId > 0)
                 {
@@ -166,6 +167,11 @@ namespace NzbDrone.Core.Parser
                     {
                         result = TryGetMovieByTitleAndOrYear(parsedMovieInfo);
                     }
+                }
+
+                if (result == null && parsedMovieInfo.Year >= 1800)
+                {
+                    result = TryGetMovieByFuzzyYear(parsedMovieInfo, searchCriteria);
                 }
 
                 if (result == null)
@@ -216,7 +222,35 @@ namespace NzbDrone.Core.Parser
             return null;
         }
 
-        private FindMovieResult TryGetMovieBySearchCriteria(ParsedMovieInfo parsedMovieInfo, string imdbId, int tmdbId, SearchCriteriaBase searchCriteria)
+        /// <summary>
+        /// Fallback for releases that carry a leading category tag (e.g. "GAY:") or otherwise fail exact-title matching but parse to a reliable release year. Delegates the Levenshtein scoring and margin disambiguation to MovieService.
+        /// </summary>
+        /// <remarks>During a search the fuzzy result is only accepted when it is the movie that was searched for - a near-miss on some other library entry is not a reason to attribute this release to it.</remarks>
+        private FindMovieResult TryGetMovieByFuzzyYear(ParsedMovieInfo parsedMovieInfo, SearchCriteriaBase searchCriteria)
+        {
+            var title = parsedMovieInfo.PrimaryMovieTitle;
+            if (title.IsNullOrWhiteSpace())
+            {
+                return null;
+            }
+
+            var movie = _movieService.FindFuzzyMovieByYear(title, parsedMovieInfo.Year);
+            if (movie == null || movie.MovieMetadata?.Value.ItemType != ItemType.Movie)
+            {
+                return null;
+            }
+
+            if (searchCriteria?.Movie != null && movie.Id != searchCriteria.Movie.Id)
+            {
+                _logger.Debug("Fuzzy match found [{0}] but [{1}] was searched for, ignoring", movie.Title, searchCriteria.Movie.Title);
+
+                return null;
+            }
+
+            return new FindMovieResult(movie, MovieMatchType.FuzzyTitle);
+        }
+
+        private static FindMovieResult TryGetMovieBySearchCriteria(ParsedMovieInfo parsedMovieInfo, string imdbId, int tmdbId, SearchCriteriaBase searchCriteria)
         {
             Movie possibleMovie = null;
 
@@ -236,12 +270,9 @@ namespace NzbDrone.Core.Parser
                 possibleMovie = searchCriteria.Movie;
             }
 
-            if (possibleMovie != null)
+            if (possibleMovie != null && (parsedMovieInfo.Year < 1800 || possibleMovie.MovieMetadata.Value.Year == parsedMovieInfo.Year))
             {
-                if (parsedMovieInfo.Year < 1800 || possibleMovie.MovieMetadata.Value.Year == parsedMovieInfo.Year)
-                {
-                    return new FindMovieResult(possibleMovie, MovieMatchType.Title);
-                }
+                return new FindMovieResult(possibleMovie, MovieMatchType.Title);
             }
 
             if (tmdbId > 0 && tmdbId == searchCriteria.Movie.TmdbId)
@@ -263,11 +294,11 @@ namespace NzbDrone.Core.Parser
             Movie movie = null;
             try
             {
-                movie = _movieService.FindScene(parsedMovieInfo, false, searchCriteria);
+                movie = _movieService.FindScene(parsedMovieInfo, searchCriteria?.InteractiveSearch ?? false, searchCriteria);
             }
             catch (Exception ex)
             {
-                _logger.Error("FindScene Failed for {0] {1} {2} {3}", parsedMovieInfo.StudioTitle, parsedMovieInfo.ReleaseDate, parsedMovieInfo.ReleaseTitle, ex.Message);
+                _logger.Error(ex, "FindScene Failed for {StudioTitle} {ReleaseDate} {ReleaseTitle}", parsedMovieInfo.StudioTitle, parsedMovieInfo.ReleaseDate, parsedMovieInfo.ReleaseTitle);
             }
 
             if (movie != null && searchCriteria != null)

@@ -2,6 +2,7 @@ import classNames from 'classnames';
 import React, {
   FocusEvent,
   FormEvent,
+  Key,
   KeyboardEvent,
   KeyboardEventHandler,
   MutableRefObject,
@@ -23,10 +24,12 @@ import { Manager, Popper, Reference } from 'react-popper';
 import Portal from 'Components/Portal';
 import usePrevious from 'Helpers/Hooks/usePrevious';
 import { InputChanged } from 'typings/inputs';
-import styles from './AutoSuggestInput.css';
+import styles from './AutoSuggestInput.module.css';
 
-interface AutoSuggestInputProps<T>
-  extends Omit<AutosuggestPropsBase<T>, 'renderInputComponent' | 'inputProps'> {
+interface AutoSuggestInputProps<T> extends Omit<
+  AutosuggestPropsBase<T>,
+  'renderInputComponent' | 'inputProps'
+> {
   forwardedRef?: MutableRefObject<Autosuggest<T> | null>;
   className?: string;
   inputContainerClassName?: string;
@@ -91,40 +94,46 @@ function AutoSuggestInput<T = any>(props: AutoSuggestInputProps<T>) {
 
   const handleComputeMaxHeight = useCallback(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (data: any) => {
-      const { top, bottom, width } = data.offsets.reference;
+    ({ state }: { state: any }) => {
+      const { y: top, height, width } = state.rects.reference;
+      const bottom = top + height;
 
       if (enforceMaxHeight) {
-        data.styles.maxHeight = maxHeight;
+        state.styles.popper.maxHeight = `${maxHeight}px`;
       } else {
         const windowHeight = window.innerHeight;
 
-        if (/^botton/.test(data.placement)) {
-          data.styles.maxHeight = windowHeight - bottom;
+        if (state.placement.startsWith('bottom')) {
+          state.styles.popper.maxHeight = `${windowHeight - bottom}px`;
         } else {
-          data.styles.maxHeight = top;
+          state.styles.popper.maxHeight = `${top}px`;
         }
       }
 
-      data.styles.width = width;
-
-      return data;
+      state.styles.popper.width = `${width}px`;
     },
     [enforceMaxHeight, maxHeight]
   );
 
   const createRenderInputComponent = useCallback(
     (inputProps: RenderInputComponentProps) => {
+      // react-autosuggest passes `key` inside its props, and React warns when a
+      // key is spread rather than passed directly.
+      const { key, ...otherInputProps } =
+        inputProps as RenderInputComponentProps & {
+          key?: Key;
+        };
+
       return (
         <Reference>
           {({ ref }) => {
             if (renderInputComponent) {
-              return renderInputComponent(inputProps, ref);
+              return renderInputComponent(otherInputProps, ref);
             }
 
             return (
               <div ref={ref}>
-                <input {...inputProps} />
+                <input key={key} {...otherInputProps} />
               </div>
             );
           }}
@@ -136,23 +145,27 @@ function AutoSuggestInput<T = any>(props: AutoSuggestInputProps<T>) {
 
   const renderSuggestionsContainer = useCallback(
     ({ containerProps, children }: RenderSuggestionsContainerParams) => {
+      const { key, ...otherContainerProps } = containerProps;
+
       return (
         <Portal>
           <Popper
             placement="bottom-start"
-            modifiers={{
-              computeMaxHeight: {
-                order: 851,
+            modifiers={[
+              {
+                name: 'computeMaxHeight',
                 enabled: true,
+                phase: 'beforeWrite' as const,
+                requires: ['computeStyles'],
                 fn: handleComputeMaxHeight,
               },
-              flip: {
-                padding: minHeight,
-              },
-            }}
+              { name: 'flip', options: { padding: minHeight } },
+            ]}
           >
-            {({ ref: popperRef, style, scheduleUpdate }) => {
-              updater.current = scheduleUpdate;
+            {({ ref: popperRef, style, update }) => {
+              updater.current = () => {
+                update();
+              };
 
               return (
                 <div
@@ -163,7 +176,8 @@ function AutoSuggestInput<T = any>(props: AutoSuggestInputProps<T>) {
                   }
                 >
                   <div
-                    {...containerProps}
+                    key={key}
+                    {...otherContainerProps}
                     style={{
                       maxHeight: style.maxHeight,
                     }}

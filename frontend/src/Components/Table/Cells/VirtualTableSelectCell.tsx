@@ -2,14 +2,15 @@ import React, { useCallback } from 'react';
 import CheckInput from 'Components/Form/CheckInput';
 import { CheckInputChanged } from 'typings/inputs';
 import { SelectStateInputProps } from 'typings/props';
+import translate from 'Utilities/String/translate';
 import VirtualTableRowCell, {
   VirtualTableRowCellProps,
 } from './VirtualTableRowCell';
-import styles from './VirtualTableSelectCell.css';
+import styles from './VirtualTableSelectCell.module.css';
 
 interface VirtualTableSelectCellProps extends VirtualTableRowCellProps {
   inputClassName?: string;
-  id: number;
+  id: number | string;
   isSelected?: boolean;
   isDisabled: boolean;
   onSelectedChange: (options: SelectStateInputProps) => void;
@@ -35,6 +36,7 @@ function VirtualTableSelectCell({
       <CheckInput
         className={inputClassName}
         name={id.toString()}
+        ariaLabel={translate('SelectRow')}
         value={isSelected}
         isDisabled={isDisabled}
         onChange={handleChange}

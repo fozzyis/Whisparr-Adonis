@@ -1,61 +1,79 @@
 import React, { useCallback, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import AppState from 'App/State/AppState';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import Label from 'Components/Label';
 import IconButton from 'Components/Link/IconButton';
 import Link from 'Components/Link/Link';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
-import TmdbRating from 'Components/TmdbRating';
+import { CommonPosterOptions } from 'Components/PosterOptionsForm';
 import Popover from 'Components/Tooltip/Popover';
 import { icons } from 'Helpers/Props';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
 import MovieIndexPosterSelect from 'Movie/Index/Select/MovieIndexPosterSelect';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import DeleteSceneModal from 'Scene/Delete/DeleteSceneModal';
 import SceneDetailsLinks from 'Scene/Details/SceneDetailsLinks';
 import SceneIndexProgressBar from 'Scene/Index/ProgressBar/SceneIndexProgressBar';
 import ScenePoster from 'Scene/ScenePoster';
-import { executeCommand } from 'Store/Actions/commandActions';
-import createUISettingsSelector from 'Store/Selectors/createUISettingsSelector';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
+import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import getRelativeDate from 'Utilities/Date/getRelativeDate';
 import translate from 'Utilities/String/translate';
-import createSceneIndexItemSelector from '../createSceneIndexItemSelector';
+import { useSceneIndexOption } from '../sceneIndexOptionsStore';
 import SceneIndexPosterInfo from './SceneIndexPosterInfo';
-import selectPosterOptions from './selectPosterOptions';
-import styles from './SceneIndexPoster.css';
+import styles from './SceneIndexPoster.module.css';
 
 interface SceneIndexPosterProps {
-  sceneId: number;
+  scene: Movie;
   sortKey: string;
   isSelectMode: boolean;
   posterWidth: number;
   posterHeight: number;
+  posterOptions?: CommonPosterOptions;
 }
 
-function SceneIndexPoster(props: SceneIndexPosterProps) {
-  const { sceneId, sortKey, isSelectMode, posterWidth, posterHeight } = props;
+function SceneIndexPoster(props: Readonly<SceneIndexPosterProps>) {
+  const {
+    scene,
+    sortKey,
+    isSelectMode,
+    posterWidth,
+    posterHeight,
+    posterOptions,
+  } = props;
+  const sceneId = scene.id;
 
-  const { scene, qualityProfile, isRefreshingScene, isSearchingScene } =
-    useSelector(createSceneIndexItemSelector(props.sceneId));
+  const qualityProfile = useQualityProfile(scene.qualityProfileId);
 
-  const safeForWorkMode = useSelector(
-    (state: AppState) => state.settings.safeForWorkMode
+  const executingCommands = useExecutingCommands();
+
+  const isRefreshingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === sceneId
   );
 
+  const isSearchingScene = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === sceneId
+  );
+
+  const safeForWorkMode = useSafeForWorkMode();
+
+  const indexPosterOptions = useSceneIndexOption('posterOptions');
   const {
     detailedProgressBar,
     showTitle,
     showMonitored,
     showQualityProfile,
     showReleaseDate,
-    showTmdbRating,
     showSearchAction,
-  } = useSelector(selectPosterOptions);
+  } = posterOptions ?? indexPosterOptions;
 
   const { showRelativeDates, shortDateFormat, longDateFormat, timeFormat } =
-    useSelector(createUISettingsSelector());
+    useUiSettingsValues();
 
   const {
     title,
@@ -78,28 +96,24 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
 
   const { sizeOnDisk = 0 } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [hasPosterError, setHasPosterError] = useState(false);
   const [isEditSceneModalOpen, setIsEditSceneModalOpen] = useState(false);
   const [isDeleteSceneModalOpen, setIsDeleteSceneModalOpen] = useState(false);
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [sceneId],
-      })
-    );
-  }, [sceneId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [sceneId],
+    });
+  }, [sceneId, executeCommand]);
 
   const onPosterLoadError = useCallback(() => {
     setHasPosterError(true);
@@ -143,6 +157,7 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
             name={icons.REFRESH}
             title={translate('RefreshScene')}
             isSpinning={isRefreshingScene}
+            tabIndex={-1}
             onPress={onRefreshPress}
           />
 
@@ -152,6 +167,7 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
               name={icons.SEARCH}
               title={translate('SearchForScene')}
               isSpinning={isSearchingScene}
+              tabIndex={-1}
               onPress={onSearchPress}
             />
           ) : null}
@@ -159,6 +175,7 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
           <IconButton
             name={icons.EDIT}
             title={translate('EditScene')}
+            tabIndex={-1}
             onPress={onEditScenePress}
           />
 
@@ -180,6 +197,7 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
             size={180}
             lazy={true}
             overflow={true}
+            title={title}
             onError={onPosterLoadError}
             onLoad={onPosterLoad}
           />
@@ -233,12 +251,6 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
         </div>
       ) : null}
 
-      {showTmdbRating && !!ratings.tmdb ? (
-        <div className={styles.title}>
-          <TmdbRating ratings={ratings} iconSize={12} />
-        </div>
-      ) : null}
-
       <SceneIndexPosterInfo
         studio={studioTitle}
         qualityProfile={qualityProfile}
@@ -256,19 +268,18 @@ function SceneIndexPoster(props: SceneIndexPosterProps) {
         sortKey={sortKey}
         path={path}
         originalLanguage={originalLanguage}
-        showTmdbRating={showTmdbRating}
       />
 
       <EditMovieModal
         isOpen={isEditSceneModalOpen}
-        movieId={sceneId}
+        movie={scene}
         onModalClose={onEditSceneModalClose}
         onDeleteMoviePress={onDeleteScenePress}
       />
 
       <DeleteSceneModal
         isOpen={isDeleteSceneModalOpen}
-        sceneId={sceneId}
+        scene={scene}
         onModalClose={onDeleteSceneModalClose}
       />
     </div>

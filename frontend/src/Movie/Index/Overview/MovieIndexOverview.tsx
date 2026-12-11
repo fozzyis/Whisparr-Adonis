@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import TextTruncate from 'react-text-truncate';
-import AppState from 'App/State/AppState';
+import { useSafeForWorkMode } from 'App/safeForWorkStore';
+import Command from 'Commands/Command';
 import { MOVIE_SEARCH, REFRESH_MOVIE } from 'Commands/commandNames';
+import { useExecuteCommand, useExecutingCommands } from 'Commands/useCommands';
 import Icon from 'Components/Icon';
 import IconButton from 'Components/Link/IconButton';
 import Link from 'Components/Link/Link';
@@ -15,30 +16,30 @@ import MovieDetailsLinks from 'Movie/Details/MovieDetailsLinks';
 import EditMovieModal from 'Movie/Edit/EditMovieModal';
 import MovieIndexProgressBar from 'Movie/Index/ProgressBar/MovieIndexProgressBar';
 import MovieIndexPosterSelect from 'Movie/Index/Select/MovieIndexPosterSelect';
-import { Statistics } from 'Movie/Movie';
+import Movie, { Statistics } from 'Movie/Movie';
 import MoviePoster from 'Movie/MoviePoster';
-import { executeCommand } from 'Store/Actions/commandActions';
+import { useQualityProfile } from 'Settings/Profiles/Quality/useQualityProfiles';
 import dimensions from 'Styles/Variables/dimensions';
 import fonts from 'Styles/Variables/fonts';
 import translate from 'Utilities/String/translate';
-import createMovieIndexItemSelector from '../createMovieIndexItemSelector';
+import { useMovieIndexOption } from '../movieIndexOptionsStore';
 import MovieIndexOverviewInfo from './MovieIndexOverviewInfo';
-import selectOverviewOptions from './selectOverviewOptions';
-import styles from './MovieIndexOverview.css';
+import styles from './MovieIndexOverview.module.css';
 
-const columnPadding = parseInt(dimensions.movieIndexColumnPadding);
-const columnPaddingSmallScreen = parseInt(
-  dimensions.movieIndexColumnPaddingSmallScreen
+const columnPadding = Number.parseInt(dimensions.movieIndexColumnPadding, 10);
+const columnPaddingSmallScreen = Number.parseInt(
+  dimensions.movieIndexColumnPaddingSmallScreen,
+  10
 );
-const defaultFontSize = parseInt(fonts.defaultFontSize);
-const lineHeight = parseFloat(fonts.lineHeight);
+const defaultFontSize = Number.parseInt(fonts.defaultFontSize, 10);
+const lineHeight = Number.parseFloat(fonts.lineHeight);
 
 // Hardcoded height beased on line-height of 32 + bottom margin of 10.
 // Less side-effecty than using react-measure.
 const titleRowHeight = 42;
 
 interface MovieIndexOverviewProps {
-  movieId: number;
+  movie: Movie;
   sortKey: string;
   posterWidth: number;
   posterHeight: number;
@@ -47,9 +48,9 @@ interface MovieIndexOverviewProps {
   isSmallScreen: boolean;
 }
 
-function MovieIndexOverview(props: MovieIndexOverviewProps) {
+function MovieIndexOverview(props: Readonly<MovieIndexOverviewProps>) {
   const {
-    movieId,
+    movie,
     sortKey,
     posterWidth,
     posterHeight,
@@ -58,17 +59,29 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
     isSmallScreen,
   } = props;
 
-  const { movie, qualityProfile, isRefreshingMovie, isSearchingMovie } =
-    useSelector(createMovieIndexItemSelector(props.movieId));
+  const movieId = movie.id;
 
-  const safeForWorkMode = useSelector(
-    (state: AppState) => state.settings.safeForWorkMode
+  const qualityProfile = useQualityProfile(movie.qualityProfileId);
+
+  const executingCommands = useExecutingCommands();
+
+  const isRefreshingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === REFRESH_MOVIE && command.body.movieId === movieId
   );
 
-  const overviewOptions = useSelector(selectOverviewOptions);
+  const isSearchingMovie = executingCommands.some(
+    (command: Command) =>
+      command.name === MOVIE_SEARCH && command.body.movieId === movieId
+  );
+
+  const safeForWorkMode = useSafeForWorkMode();
+
+  const overviewOptions = useMovieIndexOption('overviewOptions');
 
   const {
     title,
+    titleSlug,
     monitored,
     status,
     path,
@@ -79,7 +92,6 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
     tags,
     hasFile,
     isAvailable,
-    foreignId,
     tmdbId,
     tpdbId,
     studioTitle,
@@ -88,27 +100,23 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
 
   const { sizeOnDisk = 0 } = statistics;
 
-  const dispatch = useDispatch();
+  const executeCommand = useExecuteCommand();
   const [isEditMovieModalOpen, setIsEditMovieModalOpen] = useState(false);
   const [isDeleteMovieModalOpen, setIsDeleteMovieModalOpen] = useState(false);
 
   const onRefreshPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: REFRESH_MOVIE,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: REFRESH_MOVIE,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onSearchPress = useCallback(() => {
-    dispatch(
-      executeCommand({
-        name: MOVIE_SEARCH,
-        movieIds: [movieId],
-      })
-    );
-  }, [movieId, dispatch]);
+    executeCommand({
+      name: MOVIE_SEARCH,
+      movieIds: [movieId],
+    });
+  }, [movieId, executeCommand]);
 
   const onEditMoviePress = useCallback(() => {
     setIsEditMovieModalOpen(true);
@@ -127,7 +135,7 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
     setIsDeleteMovieModalOpen(false);
   }, [setIsDeleteMovieModalOpen]);
 
-  const link = `/movie/${foreignId}`;
+  const link = `/movie/${titleSlug}`;
 
   const elementStyle = {
     width: `${posterWidth}px`,
@@ -162,6 +170,7 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
                 size={250}
                 lazy={true}
                 overflow={true}
+                title={title}
               />
             </Link>
           </div>
@@ -259,14 +268,14 @@ function MovieIndexOverview(props: MovieIndexOverviewProps) {
 
       <EditMovieModal
         isOpen={isEditMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onEditMovieModalClose}
         onDeleteMoviePress={onDeleteMoviePress}
       />
 
       <DeleteMovieModal
         isOpen={isDeleteMovieModalOpen}
-        movieId={movieId}
+        movie={movie}
         onModalClose={onDeleteMovieModalClose}
       />
     </div>
